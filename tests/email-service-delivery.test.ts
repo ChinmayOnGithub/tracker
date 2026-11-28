@@ -56,6 +56,12 @@ describe('Resend email delivery configuration', () => {
     expect(new ResendEmailProvider('test-api-key', '').isConfigured()).toBe(false)
   })
 
+  test('rejects malformed sender addresses', () => {
+    Reflect.set(process.env, 'NODE_ENV', 'production')
+    expect(new ResendEmailProvider('test-api-key', 'Tracker OS <bad sender@chinmaypatil.com>').isConfigured()).toBe(false)
+    expect(new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@localhost>').isConfigured()).toBe(false)
+  })
+
   test('accepts a sender on a custom domain', () => {
     Reflect.set(process.env, 'NODE_ENV', 'production')
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')

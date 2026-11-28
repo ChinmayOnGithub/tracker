@@ -78,7 +78,7 @@ function getSenderAddress(sender: string): string {
 
 function isValidSender(sender: string): boolean {
   const address = getSenderAddress(sender)
-  const match = address.match(/^[^\\s<>@]+@([^\\s<>@]+)$/)
+  const match = address.match(/^[^\s<>@]+@([^\s<>@]+)$/)
   if (!match) return false
 
   const domain = match[1].toLowerCase()
