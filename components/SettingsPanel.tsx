@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { SettingsBillingSection } from './SettingsBillingSection'
 import { checkGoogleConnection, disconnectGoogleAccount } from '@/modules/sync/google-calendar/actions'
-import { getUserProfileAction, setPasscodeAction, runMigrationAuditAction } from '@/app/actions/auth'
+import { getUserProfileAction, setPasscodeAction, runMigrationAuditAction, requestPasswordResetAction } from '@/app/actions/auth'
 import {
   getGuestPermissionsAction,
   saveGuestPermissionsAction,
@@ -542,6 +542,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ initialUserProfile
       setPasscodeError(res.error || 'Failed to update passcode/password.')
     }
     setPasscodeActionLoading(false)
+  }
+
+  const handleForgotPasscode = async () => {
+    const identifier = userProfile?.email || userProfile?.username
+    if (!identifier) {
+      setPasscodeError('No email or username found for this account.')
+      return
+    }
+    setPasscodeError(null)
+    setPasscodeSuccess(null)
+    setPasscodeActionLoading(true)
+    try {
+      const res = await requestPasswordResetAction(identifier)
+      if (res.success) {
+        setPasscodeSuccess(res.message || 'Password reset instructions have been sent to your email.')
+      } else {
+        setPasscodeError(res.error || 'Failed to send password reset email.')
+      }
+    } catch {
+      setPasscodeError('Failed to send password reset email.')
+    } finally {
+      setPasscodeActionLoading(false)
+    }
   }
 
   const [showDisablePasscodeDialog, setShowDisablePasscodeDialog] = useState(false)
@@ -1530,6 +1553,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ initialUserProfile
                             </Button>
                           )}
                         </div>
+                        {userProfile.hasPasscode && (
+                          <div className="pt-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={passcodeActionLoading}
+                              onClick={handleForgotPasscode}
+                            >
+                              Forgot passcode? Send reset link via email
+                            </Button>
+                          </div>
+                        )}
                       </form>
                     </div>
                   </div>

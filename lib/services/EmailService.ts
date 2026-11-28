@@ -67,7 +67,7 @@ export class ResendEmailProvider implements EmailProvider {
   private apiKey: string
   private fromEmail: string
 
-  constructor(apiKey: string, fromEmail = process.env.EMAIL_FROM || 'Tracker OS <noreply@tracker.local>') {
+  constructor(apiKey: string, fromEmail = process.env.EMAIL_FROM || 'Tracker OS <onboarding@resend.dev>') {
     this.apiKey = apiKey
     this.fromEmail = fromEmail
   }

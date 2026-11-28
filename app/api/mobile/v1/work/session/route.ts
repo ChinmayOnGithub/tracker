@@ -95,6 +95,13 @@ export async function GET(request: Request) {
     const weeklyWfhHours = parseFloat((weeklyWfhSec / 3600).toFixed(2))
     const weeklyTotalHours = parseFloat(((weeklyOfficeSec + weeklyWfhSec) / 3600).toFixed(2))
 
+    // Read user's configured weekly goal from canonical UserSetting (WORK_HOURS module).
+    const workHoursSetting = await db.userSetting.findUnique({
+      where: { userId_module: { userId: user.id, module: 'WORK_HOURS' } },
+    })
+    const workHoursCfg = workHoursSetting?.config as { weeklyGoal?: number } | null
+    const weeklyGoal = typeof workHoursCfg?.weeklyGoal === 'number' ? workHoursCfg.weeklyGoal : 40
+
     return apiSuccess({
       activeSession,
       sessionForDate,
@@ -104,7 +111,7 @@ export async function GET(request: Request) {
       weeklyTotalHours,
       weeklyOfficeHours,
       weeklyWfhHours,
-      weeklyGoal: 40.0,
+      weeklyGoal,
     })
   } catch (error) {
     console.error('[MobileWorkSession GET] Internal error:', error)
