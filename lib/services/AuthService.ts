@@ -282,6 +282,19 @@ export class AuthService {
   }
 
   /**
+   * Invalidates a reset token when delivery fails so no unusable link remains active.
+   * Only the SHA-256 hash is queried; the raw token is never stored.
+   */
+  public static async invalidatePasswordResetToken(rawToken: string): Promise<void> {
+    const crypto = await import('crypto')
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex')
+    await db.passwordResetToken.updateMany({
+      where: { tokenHash, usedAt: null },
+      data: { usedAt: new Date() }
+    })
+  }
+
+  /**
    * Validates and atomically consumes a password reset token, then updates the password.
    */
   public static async consumePasswordResetToken(
