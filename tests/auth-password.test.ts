@@ -90,8 +90,8 @@ describe('Password Authentication & Rate Limiting Suite (#49)', () => {
       const legacyHash = AuthService.hashPin(pin, username)
 
       const { db } = await import('@/lib/db')
-      const origFindUnique = db.user.findUnique
-      ;(db.user as unknown as { findUnique: (args: unknown) => unknown }).findUnique = () =>
+      const origFindFirst = db.user.findFirst
+      ;(db.user as unknown as { findFirst: (args: unknown) => unknown }).findFirst = () =>
         Promise.resolve({
           id: 'user-pin-id',
           username,
@@ -108,7 +108,46 @@ describe('Password Authentication & Rate Limiting Suite (#49)', () => {
           expect(result.token).toBeDefined()
         }
       } finally {
-        ;(db.user as unknown as { findUnique: unknown }).findUnique = origFindUnique
+        ;(db.user as unknown as { findFirst: unknown }).findFirst = origFindFirst
+      }
+    })
+
+
+    it('verifies a scrypt password when the user enters their email address', async () => {
+      const username = 'email-login-user'
+      const email = 'Email.Login@Example.com'
+      const password = 'CorrectPassword123'
+      const modernHash = await AuthService.hashPassword(password, username)
+
+      const { db } = await import('@/lib/db')
+      const origFindFirst = db.user.findFirst
+      let lookup: unknown
+      ;(db.user as unknown as { findFirst: (args: unknown) => unknown }).findFirst = (args: unknown) => {
+        lookup = args
+        return Promise.resolve({
+          id: 'user-email-id',
+          username,
+          email,
+          passwordHash: modernHash,
+          sessionVersion: 0,
+          isSuspended: false,
+        })
+      }
+
+      try {
+        const result = await AuthService.login(email, password)
+
+        expect(result.success).toBe(true)
+        expect(lookup).toEqual({
+          where: {
+            OR: [
+              { username: email.toLowerCase() },
+              { email: { equals: email.toLowerCase(), mode: 'insensitive' } },
+            ],
+          },
+        })
+      } finally {
+        ;(db.user as unknown as { findFirst: unknown }).findFirst = origFindFirst
       }
     })
 
@@ -118,8 +157,8 @@ describe('Password Authentication & Rate Limiting Suite (#49)', () => {
       const modernHash = await AuthService.hashPassword(password, username)
 
       const { db } = await import('@/lib/db')
-      const origFindUnique = db.user.findUnique
-      ;(db.user as unknown as { findUnique: (args: unknown) => unknown }).findUnique = () =>
+      const origFindFirst = db.user.findFirst
+      ;(db.user as unknown as { findFirst: (args: unknown) => unknown }).findFirst = () =>
         Promise.resolve({
           id: 'user-modern-id',
           username,
@@ -135,7 +174,7 @@ describe('Password Authentication & Rate Limiting Suite (#49)', () => {
           expect(result.requiresPasswordMigration).toBe(false)
         }
       } finally {
-        ;(db.user as unknown as { findUnique: unknown }).findUnique = origFindUnique
+        ;(db.user as unknown as { findFirst: unknown }).findFirst = origFindFirst
       }
     })
   })
