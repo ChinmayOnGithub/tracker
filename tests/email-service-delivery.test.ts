@@ -113,7 +113,7 @@ describe('Resend email delivery configuration', () => {
     expect(await provider.send(templateMessage)).toBe(true)
     expect(requestBody).toEqual({
       from: 'Tracker OS <no-reply@chinmaypatil.com>',
-      to: 'recipient@example.net',
+      to: ['recipient@example.net'],
       template: {
         id: 'password-reset-template-id',
         variables: {
@@ -169,6 +169,19 @@ describe('Resend email delivery configuration', () => {
       }
     })
     expect(provider.sentEmails[0]?.html).toBeUndefined()
+  })
+
+  test('escapes reset URLs in the built-in HTML email', async () => {
+    delete process.env.RESEND_PASSWORD_RESET_TEMPLATE_ID
+    const provider = new MockEmailProvider()
+    EmailService.setProvider(provider)
+
+    const resetUrl = 'https://tracker.example/reset?token=abc&name=<script>'
+    const sent = await EmailService.sendPasswordResetEmail('recipient@example.net', resetUrl)
+
+    expect(sent).toBe(true)
+    expect(provider.sentEmails[0]?.html).toContain('token=abc&amp;name=&lt;script&gt;')
+    expect(provider.sentEmails[0]?.text).toContain(resetUrl)
   })
 
   test('uses the built-in email when no template ID is configured', async () => {

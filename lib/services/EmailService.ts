@@ -1,3 +1,4 @@
+import { Resend } from 'resend'
 import { logger } from '@/lib/logger'
 
 export interface EmailTemplate {
@@ -70,27 +71,46 @@ export class UnconfiguredEmailProvider implements EmailProvider {
   }
 }
 
+function getSenderAddress(sender: string): string {
+  const bracketedAddress = sender.match(/<([^<>]+)>/)
+  return (bracketedAddress?.[1] || sender).trim()
+}
+
+function isValidSender(sender: string): boolean {
+  const address = getSenderAddress(sender)
+  const match = address.match(/^[^\\s<>@]+@([^\\s<>@]+)$/)
+  if (!match) return false
+
+  const domain = match[1].toLowerCase()
+  if (process.env.NODE_ENV === 'production' && domain === 'resend.dev') return false
+  return domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.')
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }
+    return entities[character]
+  })
+}
+
 export class ResendEmailProvider implements EmailProvider {
   name = 'RESEND'
-  private apiKey: string
+  private resend: Resend | null
   private fromEmail: string
 
   constructor(apiKey: string, fromEmail = process.env.EMAIL_FROM || '') {
-    this.apiKey = apiKey
+    this.resend = apiKey ? new Resend(apiKey) : null
     this.fromEmail = fromEmail.trim()
   }
 
   isConfigured(): boolean {
-    if (!this.apiKey || !this.fromEmail) return false
-
-    const bracketedAddress = this.fromEmail.match(/<([^<>]+)>/)
-    const address = bracketedAddress?.[1] || this.fromEmail
-    const at = address.lastIndexOf('@')
-    if (at <= 0 || at === address.length - 1) return false
-
-    const domain = address.slice(at + 1).toLowerCase()
-    if (process.env.NODE_ENV === 'production' && domain === 'resend.dev') return false
-    return true
+    return Boolean(this.resend && this.fromEmail && isValidSender(this.fromEmail))
   }
 
   async send(message: EmailMessage): Promise<boolean> {
@@ -100,56 +120,36 @@ export class ResendEmailProvider implements EmailProvider {
     }
 
     try {
-      const payload = message.template
-        ? {
+      const requestOptions = { signal: AbortSignal.timeout(10_000) }
+      const result = message.template
+        ? await this.resend!.emails.send({
             from: this.fromEmail,
-            to: message.to,
+            to: [message.to],
             template: {
               id: message.template.id,
               variables: message.template.variables
             }
-          }
-        : {
-            from: this.fromEmail,
-            to: message.to,
-            subject: message.subject,
-            html: message.html,
-            text: message.text
-          }
+          }, requestOptions)
+        : await this.sendInlineEmail(message, requestOptions)
 
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      })
+      const { data, error } = result
 
-      if (!res.ok) {
-        let providerCode: string | undefined
-        let providerName: string | undefined
-        try {
-          const response = await res.json() as {
-            name?: unknown
-            code?: unknown
-            error?: unknown
-          }
-          providerName = typeof response.name === 'string' ? response.name : undefined
-          providerCode = typeof response.code === 'string' ? response.code : undefined
-          if (!providerCode && typeof response.error === 'string') providerCode = response.error
-        } catch {
-          // Status alone is sufficient when the provider response is not JSON.
-        }
-
+      if (error) {
         logger.error('EmailService', 'Resend rejected the email request.', {
-          status: res.status,
-          providerName,
-          providerCode
+          statusCode: 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : undefined,
+          errorName: error.name || 'ResendError'
         })
         return false
       }
 
+      if (!data?.id) {
+        logger.error('EmailService', 'Resend returned no email ID for the accepted request.')
+        return false
+      }
+
+      logger.info('EmailService', 'Resend accepted an email request.', {
+        emailId: data.id
+      })
       return true
     } catch (err) {
       logger.error('EmailService', 'Network failure while sending email via Resend.', {
@@ -157,6 +157,27 @@ export class ResendEmailProvider implements EmailProvider {
       })
       return false
     }
+  }
+
+  private async sendInlineEmail(
+    message: EmailMessage,
+    requestOptions: { signal: AbortSignal }
+  ) {
+    if (!message.html && !message.text) {
+      logger.error('EmailService', 'Email request has no HTML or text content.')
+      return { data: null, error: new Error('Email content is required.') }
+    }
+
+    const content = message.html
+      ? { html: message.html }
+      : { text: message.text! }
+
+    return this.resend!.emails.send({
+      from: this.fromEmail,
+      to: [message.to],
+      subject: message.subject || 'Tracker OS notification',
+      ...content
+    }, requestOptions)
   }
 }
 
@@ -237,14 +258,15 @@ Use this link to set a new password:
 ${resetUrl}
 
 This link expires in 30 minutes. If you did not request this, you can ignore this email.`
+    const safeResetUrl = escapeHtml(resetUrl)
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #1e293b;">
         <h2 style="color: #0f172a; margin-bottom: 16px;">Reset your Tracker OS password</h2>
         <p style="margin-bottom: 24px; line-height: 1.6;">You requested a password reset. Click the button below to set a new password. This link is valid for <strong>30 minutes</strong>.</p>
         <p style="margin-bottom: 24px;">
-          <a href="${resetUrl}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: 600; display: inline-block;">Reset Password</a>
+          <a href="${safeResetUrl}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: 600; display: inline-block;">Reset Password</a>
         </p>
-        <p style="font-size: 13px; color: #64748b; line-height: 1.5;">If the button does not work, copy and paste this URL into your browser:<br/><span style="color: #2563eb; word-break: break-all;">${resetUrl}</span></p>
+        <p style="font-size: 13px; color: #64748b; line-height: 1.5;">If the button does not work, copy and paste this URL into your browser:<br/><a href="${safeResetUrl}" style="color: #2563eb; word-break: break-all;">${safeResetUrl}</a></p>
         <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 32px 0;" />
         <p style="font-size: 12px; color: #94a3b8;">If you did not request a password reset, no action is needed. Your account remains secure.</p>
       </div>
