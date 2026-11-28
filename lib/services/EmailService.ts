@@ -67,16 +67,31 @@ export class ResendEmailProvider implements EmailProvider {
   private apiKey: string
   private fromEmail: string
 
-  constructor(apiKey: string, fromEmail = process.env.EMAIL_FROM || 'Tracker OS <onboarding@resend.dev>') {
+  constructor(apiKey: string, fromEmail = process.env.EMAIL_FROM || '') {
     this.apiKey = apiKey
-    this.fromEmail = fromEmail
+    this.fromEmail = fromEmail.trim()
   }
 
   isConfigured(): boolean {
-    return Boolean(this.apiKey)
+    if (!this.apiKey || !this.fromEmail) return false
+
+    const match = this.fromEmail.match(/<([^<>]+)>$/) || this.fromEmail.match(/^([^\s<>]+@[^\s<>]+)$/)
+    const address = match?.[1] || ''
+    const at = address.lastIndexOf('@')
+    if (at <= 0 || at === address.length - 1) return false
+
+    const domain = address.slice(at + 1).toLowerCase()
+    // Resend's shared test sender is not a production sender for arbitrary recipients.
+    if (process.env.NODE_ENV === 'production' && domain === 'resend.dev') return false
+    return true
   }
 
   async send(message: EmailMessage): Promise<boolean> {
+    if (!this.isConfigured()) {
+      logger.error('EmailService', 'Resend is not configured for production delivery. Set RESEND_API_KEY and EMAIL_FROM to a sender on a verified domain.')
+      return false
+    }
+
     try {
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -92,14 +107,37 @@ export class ResendEmailProvider implements EmailProvider {
           text: message.text
         })
       })
+
       if (!res.ok) {
-        const errorText = await res.text()
-        logger.error('EmailService', 'Resend API error:', { status: res.status, error: errorText })
+        // Do not log the provider's full response. It can contain recipient details.
+        let providerCode: string | undefined
+        let providerName: string | undefined
+        try {
+          const payload = await res.json() as {
+            name?: unknown
+            code?: unknown
+            error?: unknown
+          }
+          providerName = typeof payload.name === 'string' ? payload.name : undefined
+          providerCode = typeof payload.code === 'string' ? payload.code : undefined
+          if (!providerCode && typeof payload.error === 'string') providerCode = payload.error
+        } catch {
+          // Status alone is sufficient when the provider response is not JSON.
+        }
+
+        logger.error('EmailService', 'Resend rejected the email request.', {
+          status: res.status,
+          providerName,
+          providerCode
+        })
         return false
       }
+
       return true
     } catch (err) {
-      logger.error('EmailService', 'Failed to send email via Resend:', { error: String(err) })
+      logger.error('EmailService', 'Network failure while sending email via Resend.', {
+        errorName: err instanceof Error ? err.name : 'UnknownError'
+      })
       return false
     }
   }
@@ -111,7 +149,11 @@ function resolveDefaultProvider(): EmailProvider {
   }
   const resendKey = process.env.RESEND_API_KEY
   if (resendKey) {
-    return new ResendEmailProvider(resendKey)
+    // Keep Resend's shared test sender for local development only.
+    const developmentSender = process.env.NODE_ENV !== 'production'
+      ? 'Tracker OS <onboarding@resend.dev>'
+      : ''
+    return new ResendEmailProvider(resendKey, process.env.EMAIL_FROM || developmentSender)
   }
   if (process.env.NODE_ENV === 'production') {
     return new UnconfiguredEmailProvider()
