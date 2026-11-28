@@ -83,9 +83,7 @@ export class ResendEmailProvider implements EmailProvider {
   isConfigured(): boolean {
     if (!this.apiKey || !this.fromEmail) return false
 
-    const match = this.fromEmail.match(/<([^<>]+)>$/) || this.fromEmail.match(/^([^\\s<>]+@[^\\s<>]+)$/)
-    const address = match?.[1] || ''
-    const at = address.lastIndexOf('@')
+    const bracketedAddress = this.fromEmail.match(/<([^<>]+)>/)\n    const address = bracketedAddress?.[1] || this.fromEmail\n    const at = address.lastIndexOf('@')
     if (at <= 0 || at === address.length - 1) return false
 
     const domain = address.slice(at + 1).toLowerCase()
