@@ -83,7 +83,9 @@ export class ResendEmailProvider implements EmailProvider {
   isConfigured(): boolean {
     if (!this.apiKey || !this.fromEmail) return false
 
-    const bracketedAddress = this.fromEmail.match(/<([^<>]+)>/)\n    const address = bracketedAddress?.[1] || this.fromEmail\n    const at = address.lastIndexOf('@')
+    const bracketedAddress = this.fromEmail.match(/<([^<>]+)>/)
+    const address = bracketedAddress?.[1] || this.fromEmail
+    const at = address.lastIndexOf('@')
     if (at <= 0 || at === address.length - 1) return false
 
     const domain = address.slice(at + 1).toLowerCase()
@@ -166,7 +168,11 @@ function resolveDefaultProvider(): EmailProvider {
   const resendKey = process.env.RESEND_API_KEY
   if (resendKey) {
     const defaultSender = 'Tracker OS <no-reply@chinmaypatil.com>'
-    return new ResendEmailProvider(resendKey, process.env.EMAIL_FROM || defaultSender)
+    const configuredSender = process.env.EMAIL_FROM?.trim()
+    const sender = configuredSender && !configuredSender.toLowerCase().includes('@resend.dev')
+      ? configuredSender
+      : defaultSender
+    return new ResendEmailProvider(resendKey, sender)
   }
 
   if (process.env.NODE_ENV === 'production') {
