@@ -43,12 +43,12 @@ describe('Mobile API Foundation & Activities Vertical Slice Suite', () => {
     aliceToken = signSession(aliceId, 'alice', 1)
 
     // Mock db.user.findFirst for AuthService.login
-    db.user.findFirst = mock((args?: { where?: { username?: string; email?: { equals?: string; mode?: string } } }) => {
-      if (args?.where?.OR?.some((condition: any) => condition.username === 'alice' || condition.email?.equals === 'alice@example.com')) {
+    db.user.findFirst = mock((args?: { where?: { OR?: Array<{ username?: string; email?: { equals?: string; mode?: string } }> } }) => {
+      if (args?.where?.OR?.some(condition => condition.username === 'alice' || condition.email?.equals === 'alice@example.com')) {
         return Promise.resolve(aliceUser)
       }
       return Promise.resolve(null)
-    }) as unknown as typeof db.user.findUnique
+    }) as unknown as typeof db.user.findFirst
   })
 
   describe('1. Authentication Service & Endpoints', () => {
