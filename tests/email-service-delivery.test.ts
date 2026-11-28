@@ -14,9 +14,9 @@ const message: EmailMessage = {
 
 afterEach(() => {
   if (originalNodeEnv === undefined) {
-    delete process.env.NODE_ENV
+    Reflect.deleteProperty(process.env, 'NODE_ENV')
   } else {
-    process.env.NODE_ENV = originalNodeEnv
+    Reflect.set(process.env, 'NODE_ENV', originalNodeEnv)
   }
 
   if (originalTemplateId === undefined) {
@@ -31,36 +31,36 @@ afterEach(() => {
 
 describe('Resend email delivery configuration', () => {
   test('rejects the shared Resend test sender in production', () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <onboarding@resend.dev>')
     expect(provider.isConfigured()).toBe(false)
   })
 
   test('requires an API key and an explicit sender', () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     expect(new ResendEmailProvider('', 'Tracker OS <no-reply@example.com>').isConfigured()).toBe(false)
     expect(new ResendEmailProvider('test-api-key', '').isConfigured()).toBe(false)
   })
 
   test('accepts a sender on a custom domain', () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')
     expect(provider.isConfigured()).toBe(true)
   })
 
   test('returns true when Resend accepts an inline email', async () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     globalThis.fetch = (async () => new Response(JSON.stringify({ id: 'email-id' }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' }
-    })) as typeof fetch
+    })) as unknown as typeof fetch
 
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')
     expect(await provider.send(message)).toBe(true)
   })
 
   test('sends a published Resend template with its variables', async () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     let requestBody: Record<string, unknown> | undefined
 
     globalThis.fetch = (async (_input, init) => {
@@ -69,7 +69,7 @@ describe('Resend email delivery configuration', () => {
         status: 200,
         headers: { 'Content-Type': 'application/json' }
       })
-    }) as typeof fetch
+    }) as unknown as typeof fetch
 
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')
     const templateMessage: EmailMessage = {
@@ -100,24 +100,24 @@ describe('Resend email delivery configuration', () => {
   })
 
   test('returns false when Resend rejects the request', async () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     globalThis.fetch = (async () => new Response(JSON.stringify({
       name: 'validation_error',
       message: 'Recipient is not allowed in test mode'
     }), {
       status: 403,
       headers: { 'Content-Type': 'application/json' }
-    })) as typeof fetch
+    })) as unknown as typeof fetch
 
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')
     expect(await provider.send(message)).toBe(false)
   })
 
   test('returns false when the network request fails', async () => {
-    process.env.NODE_ENV = 'production'
+    Reflect.set(process.env, 'NODE_ENV', 'production')
     globalThis.fetch = (async () => {
       throw new TypeError('Network unavailable')
-    }) as typeof fetch
+    }) as unknown as typeof fetch
 
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')
     expect(await provider.send(message)).toBe(false)
