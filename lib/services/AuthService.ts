@@ -55,8 +55,15 @@ export class AuthService {
       }
     }
 
-    const user = await db.user.findUnique({
-      where: { username },
+    // The login form accepts either username or email. Resolve both identifiers
+    // case-insensitively, then use the canonical username for password hashing.
+    const user = await db.user.findFirst({
+      where: {
+        OR: [
+          { username },
+          { email: { equals: username, mode: 'insensitive' } },
+        ],
+      },
     })
 
     if (!user) {
@@ -76,14 +83,14 @@ export class AuthService {
 
     // 1. If stored hash is modern scrypt hash
     if (user.passwordHash.startsWith('scrypt:')) {
-      isMatch = await CredentialService.verifyPassword(secret, username, user.passwordHash)
+      isMatch = await CredentialService.verifyPassword(secret, user.username, user.passwordHash)
     } else {
       // 2. Stored hash is PBKDF2 legacy PIN hash
-      const pinHash = CredentialService.hashLegacyPin(secret, username)
+      const pinHash = CredentialService.hashLegacyPin(secret, user.username)
       if (user.passwordHash === pinHash) {
         isMatch = true
         isLegacyPinMatch = true
-      } else if (username === 'admin') {
+      } else if (user.username === 'admin') {
         const legacyHash = CredentialService.legacyHashPin(secret)
         if (user.passwordHash === legacyHash) {
           isMatch = true
