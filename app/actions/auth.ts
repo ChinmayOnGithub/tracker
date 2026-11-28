@@ -535,7 +535,7 @@ export async function requestPasswordResetAction(
 
     pendingResetToken = null
     return genericResponse
-  } catch (error) {
+  } catch (_error) {
     // Best-effort cleanup if URL construction, provider setup, or persistence failed mid-flow.
     if (pendingResetToken) {
       try {
