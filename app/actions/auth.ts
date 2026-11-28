@@ -485,6 +485,7 @@ export async function requestPasswordResetAction(
     success: true,
     message: 'If an account matches that email or username, password reset instructions have been sent.'
   }
+  let pendingResetToken: string | null = null
 
   try {
     const reqHeaders = await headers()
@@ -510,19 +511,40 @@ export async function requestPasswordResetAction(
       return genericResponse
     }
 
-    const rawToken = await AuthService.createPasswordResetToken(user.id)
+    pendingResetToken = await AuthService.createPasswordResetToken(user.id)
+
+    // A reset token must never remain usable unless its link was accepted for delivery.
+    if (!user.email) {
+      await AuthService.invalidatePasswordResetToken(pendingResetToken)
+      pendingResetToken = null
+      console.warn('[requestPasswordResetAction] Account has no email address; reset token invalidated.')
+      return genericResponse
+    }
 
     // Construct canonical HTTPS reset link (raw token delivered via URL, never logged or stored plaintext)
     const origin = getCanonicalOrigin()
-    const resetUrl = `${origin}/reset-password?token=${rawToken}`
+    const resetUrl = `${origin}/reset-password?token=${pendingResetToken}`
+    const delivered = await EmailService.sendPasswordResetEmail(user.email, resetUrl)
 
-    if (user.email) {
-      await EmailService.sendPasswordResetEmail(user.email, resetUrl)
+    if (!delivered) {
+      await AuthService.invalidatePasswordResetToken(pendingResetToken)
+      pendingResetToken = null
+      console.error('[requestPasswordResetAction] Email provider rejected delivery; reset token invalidated.')
+      return genericResponse
     }
 
+    pendingResetToken = null
     return genericResponse
   } catch (error) {
-    console.error('[requestPasswordResetAction] Reset request error:', error)
+    // Best-effort cleanup if URL construction, provider setup, or persistence failed mid-flow.
+    if (pendingResetToken) {
+      try {
+        await AuthService.invalidatePasswordResetToken(pendingResetToken)
+      } catch {
+        console.error('[requestPasswordResetAction] Failed to invalidate an undelivered reset token.')
+      }
+    }
+    console.error('[requestPasswordResetAction] Reset request failed.')
     return genericResponse
   }
 }
