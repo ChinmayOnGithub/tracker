@@ -4,6 +4,8 @@ import { EmailService, MockEmailProvider, ResendEmailProvider, type EmailMessage
 const originalNodeEnv = process.env.NODE_ENV
 const originalFetch = globalThis.fetch
 const originalTemplateId = process.env.RESEND_PASSWORD_RESET_TEMPLATE_ID
+const originalResendApiKey = process.env.RESEND_API_KEY
+const originalEmailFrom = process.env.EMAIL_FROM
 
 const message: EmailMessage = {
   to: 'recipient@example.net',
@@ -23,6 +25,18 @@ afterEach(() => {
     delete process.env.RESEND_PASSWORD_RESET_TEMPLATE_ID
   } else {
     process.env.RESEND_PASSWORD_RESET_TEMPLATE_ID = originalTemplateId
+  }
+
+  if (originalResendApiKey === undefined) {
+    delete process.env.RESEND_API_KEY
+  } else {
+    process.env.RESEND_API_KEY = originalResendApiKey
+  }
+
+  if (originalEmailFrom === undefined) {
+    delete process.env.EMAIL_FROM
+  } else {
+    process.env.EMAIL_FROM = originalEmailFrom
   }
 
   globalThis.fetch = originalFetch
@@ -45,6 +59,18 @@ describe('Resend email delivery configuration', () => {
   test('accepts a sender on a custom domain', () => {
     Reflect.set(process.env, 'NODE_ENV', 'production')
     const provider = new ResendEmailProvider('test-api-key', 'Tracker OS <no-reply@chinmaypatil.com>')
+    expect(provider.isConfigured()).toBe(true)
+  })
+
+  test('replaces a legacy Resend test sender with the verified sender', () => {
+    Reflect.set(process.env, 'NODE_ENV', 'production')
+    process.env.RESEND_API_KEY = 'test-api-key'
+    process.env.EMAIL_FROM = 'Tracker OS <onboarding@resend.dev>'
+
+    EmailService.setProvider(null)
+
+    const provider = EmailService.getProvider()
+    expect(provider).toBeInstanceOf(ResendEmailProvider)
     expect(provider.isConfigured()).toBe(true)
   })
 
