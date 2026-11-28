@@ -1,10 +1,16 @@
 import { logger } from '@/lib/logger'
 
+export interface EmailTemplate {
+  id: string
+  variables: Record<string, string | number>
+}
+
 export interface EmailMessage {
   to: string
-  subject: string
-  html: string
-  text: string
+  subject?: string
+  html?: string
+  text?: string
+  template?: EmailTemplate
 }
 
 export interface EmailProvider {
@@ -23,7 +29,7 @@ export class MockEmailProvider implements EmailProvider {
 
   async send(message: EmailMessage): Promise<boolean> {
     this.sentEmails.push(message)
-    logger.info('EmailService', `[MockEmail] Sent to ${message.to}: ${message.subject}`)
+    logger.info('EmailService', 'Mock email accepted.')
     return true
   }
 
@@ -40,7 +46,9 @@ export class ConsoleEmailProvider implements EmailProvider {
   }
 
   async send(message: EmailMessage): Promise<boolean> {
-    logger.info('EmailService', `[DevEmail] Simulated dispatch to ${message.to}: ${message.subject}`)
+    logger.info('EmailService', 'Development email simulated.', {
+      subject: message.subject || 'Template email'
+    })
     return true
   }
 }
@@ -56,7 +64,7 @@ export class UnconfiguredEmailProvider implements EmailProvider {
     const domain = message.to.includes('@') ? message.to.split('@')[1] : 'unknown'
     logger.warn('EmailService', 'Email provider is not configured. Email was not delivered.', {
       toDomain: domain,
-      subject: message.subject
+      subject: message.subject || 'Template email'
     })
     return false
   }
@@ -75,52 +83,61 @@ export class ResendEmailProvider implements EmailProvider {
   isConfigured(): boolean {
     if (!this.apiKey || !this.fromEmail) return false
 
-    const match = this.fromEmail.match(/<([^<>]+)>$/) || this.fromEmail.match(/^([^\s<>]+@[^\s<>]+)$/)
+    const match = this.fromEmail.match(/<([^<>]+)>$/) || this.fromEmail.match(/^([^\\s<>]+@[^\\s<>]+)$/)
     const address = match?.[1] || ''
     const at = address.lastIndexOf('@')
     if (at <= 0 || at === address.length - 1) return false
 
     const domain = address.slice(at + 1).toLowerCase()
-    // Resend's shared test sender is not a production sender for arbitrary recipients.
     if (process.env.NODE_ENV === 'production' && domain === 'resend.dev') return false
     return true
   }
 
   async send(message: EmailMessage): Promise<boolean> {
     if (!this.isConfigured()) {
-      logger.error('EmailService', 'Resend is not configured for production delivery. Set RESEND_API_KEY and EMAIL_FROM to a sender on a verified domain.')
+      logger.error('EmailService', 'Resend is not configured. Set RESEND_API_KEY and EMAIL_FROM to a sender on a verified domain.')
       return false
     }
 
     try {
+      const payload = message.template
+        ? {
+            from: this.fromEmail,
+            to: message.to,
+            template: {
+              id: message.template.id,
+              variables: message.template.variables
+            }
+          }
+        : {
+            from: this.fromEmail,
+            to: message.to,
+            subject: message.subject,
+            html: message.html,
+            text: message.text
+          }
+
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          from: this.fromEmail,
-          to: message.to,
-          subject: message.subject,
-          html: message.html,
-          text: message.text
-        })
+        body: JSON.stringify(payload)
       })
 
       if (!res.ok) {
-        // Do not log the provider's full response. It can contain recipient details.
         let providerCode: string | undefined
         let providerName: string | undefined
         try {
-          const payload = await res.json() as {
+          const response = await res.json() as {
             name?: unknown
             code?: unknown
             error?: unknown
           }
-          providerName = typeof payload.name === 'string' ? payload.name : undefined
-          providerCode = typeof payload.code === 'string' ? payload.code : undefined
-          if (!providerCode && typeof payload.error === 'string') providerCode = payload.error
+          providerName = typeof response.name === 'string' ? response.name : undefined
+          providerCode = typeof response.code === 'string' ? response.code : undefined
+          if (!providerCode && typeof response.error === 'string') providerCode = response.error
         } catch {
           // Status alone is sufficient when the provider response is not JSON.
         }
@@ -147,63 +164,75 @@ function resolveDefaultProvider(): EmailProvider {
   if (process.env.NODE_ENV === 'test') {
     return new MockEmailProvider()
   }
+
   const resendKey = process.env.RESEND_API_KEY
   if (resendKey) {
-    // Keep Resend's shared test sender for local development only.
-    const developmentSender = process.env.NODE_ENV !== 'production'
-      ? 'Tracker OS <onboarding@resend.dev>'
-      : ''
-    return new ResendEmailProvider(resendKey, process.env.EMAIL_FROM || developmentSender)
+    const defaultSender = 'Tracker OS <no-reply@chinmaypatil.com>'
+    return new ResendEmailProvider(resendKey, process.env.EMAIL_FROM || defaultSender)
   }
+
   if (process.env.NODE_ENV === 'production') {
     return new UnconfiguredEmailProvider()
   }
+
   return new ConsoleEmailProvider()
 }
 
 let activeProvider: EmailProvider = resolveDefaultProvider()
 
 export class EmailService {
-  /**
-   * Sets the active email provider. Used in tests and production integrations.
-   */
   public static setProvider(provider: EmailProvider | null): void {
     activeProvider = provider || resolveDefaultProvider()
   }
 
-  /**
-   * Gets the active email provider.
-   */
   public static getProvider(): EmailProvider {
     return activeProvider
   }
 
-  /**
-   * Returns whether a real email delivery provider is configured.
-   */
   public static isConfigured(): boolean {
     return activeProvider.isConfigured()
   }
 
-  /**
-   * Sends an email via the active provider.
-   */
   public static async sendEmail(message: EmailMessage): Promise<boolean> {
     try {
       return await activeProvider.send(message)
     } catch (err) {
-      logger.error('EmailService', 'Failed to send email:', { error: String(err) })
+      logger.error('EmailService', 'Failed to send email.', {
+        errorName: err instanceof Error ? err.name : 'UnknownError'
+      })
       return false
     }
   }
 
   /**
-   * Sends a password reset email with canonical token link.
-   * Does NOT log the raw token or the full URL containing the raw token.
+   * Sends a password reset email. A published Resend template is used when
+   * RESEND_PASSWORD_RESET_TEMPLATE_ID is set; otherwise the built-in template
+   * keeps password recovery functional without dashboard setup.
    */
   public static async sendPasswordResetEmail(to: string, resetUrl: string): Promise<boolean> {
+    const templateId = process.env.RESEND_PASSWORD_RESET_TEMPLATE_ID?.trim()
+
+    if (templateId) {
+      return this.sendEmail({
+        to,
+        template: {
+          id: templateId,
+          variables: {
+            APP_NAME: 'Tracker OS',
+            RESET_URL: resetUrl,
+            EXPIRY_MINUTES: 30
+          }
+        }
+      })
+    }
+
     const subject = 'Reset your Tracker OS password'
-    const text = `You requested a password reset for Tracker OS.\n\nPlease click the link below to set a new password:\n${resetUrl}\n\nThis link will expire in 30 minutes.\nIf you did not request this, you can safely ignore this email.`
+    const text = `You requested a password reset for Tracker OS.
+
+Use this link to set a new password:
+${resetUrl}
+
+This link expires in 30 minutes. If you did not request this, you can ignore this email.`
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #1e293b;">
         <h2 style="color: #0f172a; margin-bottom: 16px;">Reset your Tracker OS password</h2>
@@ -216,6 +245,7 @@ export class EmailService {
         <p style="font-size: 12px; color: #94a3b8;">If you did not request a password reset, no action is needed. Your account remains secure.</p>
       </div>
     `
+
     return this.sendEmail({ to, subject, html, text })
   }
 }
