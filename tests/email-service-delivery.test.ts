@@ -89,7 +89,7 @@ describe('Resend email delivery configuration', () => {
     Reflect.set(process.env, 'NODE_ENV', 'production')
     let requestBody: Record<string, unknown> | undefined
 
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>
       return new Response(JSON.stringify({ id: 'email-id' }), {
         status: 200,
