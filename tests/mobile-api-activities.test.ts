@@ -42,13 +42,21 @@ describe('Mobile API Foundation & Activities Vertical Slice Suite', () => {
   beforeEach(() => {
     aliceToken = signSession(aliceId, 'alice', 1)
 
-    // Mock db.user.findUnique
+    // Keep the user lookup mock used by the mobile API routes.
     db.user.findUnique = mock((args?: { where?: { username?: string; id?: string } }) => {
       if (args?.where?.username === 'alice' || args?.where?.id === aliceId) {
         return Promise.resolve(aliceUser)
       }
       return Promise.resolve(null)
     }) as unknown as typeof db.user.findUnique
+
+    // AuthService.login resolves username/email through findFirst.
+    db.user.findFirst = mock((args?: { where?: { OR?: Array<{ username?: string; email?: { equals?: string; mode?: string } }> } }) => {
+      if (args?.where?.OR?.some(condition => condition.username === 'alice' || condition.email?.equals === 'alice@example.com')) {
+        return Promise.resolve(aliceUser)
+      }
+      return Promise.resolve(null)
+    }) as unknown as typeof db.user.findFirst
   })
 
   describe('1. Authentication Service & Endpoints', () => {
