@@ -42,9 +42,9 @@ describe('Mobile API Foundation & Activities Vertical Slice Suite', () => {
   beforeEach(() => {
     aliceToken = signSession(aliceId, 'alice', 1)
 
-    // Mock db.user.findUnique
-    db.user.findUnique = mock((args?: { where?: { username?: string; id?: string } }) => {
-      if (args?.where?.username === 'alice' || args?.where?.id === aliceId) {
+    // Mock db.user.findFirst for AuthService.login
+    db.user.findFirst = mock((args?: { where?: { username?: string; email?: { equals?: string; mode?: string } } }) => {
+      if (args?.where?.OR?.some((condition: any) => condition.username === 'alice' || condition.email?.equals === 'alice@example.com')) {
         return Promise.resolve(aliceUser)
       }
       return Promise.resolve(null)
