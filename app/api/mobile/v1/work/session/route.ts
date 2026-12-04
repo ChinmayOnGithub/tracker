@@ -32,7 +32,20 @@ export async function GET(request: Request) {
     const startDate = searchParams.get('startDate')
     const endDate = searchParams.get('endDate')
 
-    const weekDates = getWeekDates(date, 'monday')
+    const [workHoursSetting, generalSetting] = await Promise.all([
+      db.userSetting.findUnique({
+        where: { userId_module: { userId: user.id, module: 'WORK_HOURS' } },
+      }),
+      db.userSetting.findUnique({
+        where: { userId_module: { userId: user.id, module: 'GENERAL' } },
+      }),
+    ])
+    const workHoursCfg = workHoursSetting?.config as { weeklyGoal?: number } | null
+    const generalCfg = generalSetting?.config as { weekStartDay?: 'monday' | 'sunday' } | null
+    const weeklyGoal = typeof workHoursCfg?.weeklyGoal === 'number' ? workHoursCfg.weeklyGoal : 40
+    const weekStartDay = generalCfg?.weekStartDay === 'sunday' ? 'sunday' : 'monday'
+
+    const weekDates = getWeekDates(date, weekStartDay)
 
     const [activeSession, sessionForDate, weekSessions, rangeSessions] = await Promise.all([
       db.workSession.findFirst({
@@ -94,13 +107,6 @@ export async function GET(request: Request) {
     const weeklyOfficeHours = parseFloat((weeklyOfficeSec / 3600).toFixed(2))
     const weeklyWfhHours = parseFloat((weeklyWfhSec / 3600).toFixed(2))
     const weeklyTotalHours = parseFloat(((weeklyOfficeSec + weeklyWfhSec) / 3600).toFixed(2))
-
-    // Read user's configured weekly goal from canonical UserSetting (WORK_HOURS module).
-    const workHoursSetting = await db.userSetting.findUnique({
-      where: { userId_module: { userId: user.id, module: 'WORK_HOURS' } },
-    })
-    const workHoursCfg = workHoursSetting?.config as { weeklyGoal?: number } | null
-    const weeklyGoal = typeof workHoursCfg?.weeklyGoal === 'number' ? workHoursCfg.weeklyGoal : 40
 
     return apiSuccess({
       activeSession,
