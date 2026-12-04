@@ -1,7 +1,7 @@
 import { db } from '@/lib/db';
 import { ActivityService, type TransactionalDbClient } from '@/lib/services/ActivityService';
 import { createLocalDateTime } from '@/lib/dateUtils';
-import { getWorkSessionElapsedSeconds } from '../utils/sessionDuration';
+import { getWorkSessionElapsedSeconds, reconcileWorkSessionState } from '../utils/sessionDuration';
 
 export interface WorkSessionUpdateInput {
   mode?: string;
@@ -42,20 +42,53 @@ export class WorkSessionService {
       }
 
       // 2. Re-check if there is already an active or paused session under the lock
-      const active = await tx.workSession.findFirst({
+      const activeCandidates = await tx.workSession.findMany({
         where: {
           userId,
           status: { in: ['ACTIVE', 'PAUSED'] },
           deletedAt: null
-        }
+        },
+        include: { activityLog: { select: { payload: true } } },
+        orderBy: { updatedAt: 'desc' },
       });
+
+      let active: typeof activeCandidates[number] | null = null;
+      for (const candidate of activeCandidates) {
+        const reconciled = reconcileWorkSessionState(candidate);
+        if (reconciled.status === 'COMPLETED') {
+          await tx.workSession.update({
+            where: { id: candidate.id },
+            data: {
+              status: 'COMPLETED',
+              startedAt: null,
+              endedAt: candidate.endedAt ?? candidate.updatedAt,
+            },
+          });
+          continue;
+        }
+        if (reconciled.status === 'PAUSED' && candidate.status !== 'PAUSED') {
+          await tx.workSession.update({
+            where: { id: candidate.id },
+            data: {
+              status: 'PAUSED',
+              startedAt: null,
+            },
+          });
+        }
+        if (!active) {
+          active = candidate;
+        }
+      }
 
       if (active) {
         // Idempotent protection against double-click: return the existing active session
         if (active.date === date) {
           return active;
         }
-        throw new Error('A work session is already active on another date.');
+        const reconciledActive = reconcileWorkSessionState(active);
+        throw new Error(
+          `A work session is already ${reconciledActive.status.toLowerCase()} on ${active.date}.`
+        );
       }
 
       // 3. Create session record

@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test'
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test'
 import { signSession } from '@/lib/session'
 import { db } from '@/lib/db'
 import {
@@ -29,6 +29,11 @@ describe('Mobile API Work Session & Weight Tracking Suite', () => {
   }
 
   let aliceToken: string
+  const origUserFindUnique = db.user.findUnique
+  const origWorkSessionFindFirst = db.workSession.findFirst
+  const origWorkSessionFindMany = db.workSession.findMany
+  const origUserSettingFindUnique = db.userSetting.findUnique
+  const origWeightFindMany = db.weightRecord.findMany
 
   beforeEach(() => {
     aliceToken = signSession(aliceId, 'alice', 1)
@@ -39,6 +44,14 @@ describe('Mobile API Work Session & Weight Tracking Suite', () => {
       }
       return Promise.resolve(null)
     }) as unknown as typeof db.user.findUnique
+  })
+
+  afterEach(() => {
+    db.user.findUnique = origUserFindUnique
+    db.workSession.findFirst = origWorkSessionFindFirst
+    db.workSession.findMany = origWorkSessionFindMany
+    db.userSetting.findUnique = origUserSettingFindUnique
+    db.weightRecord.findMany = origWeightFindMany
   })
 
   describe('1. Work Session Endpoints (/api/mobile/v1/work/session)', () => {
