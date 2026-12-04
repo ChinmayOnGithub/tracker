@@ -1,7 +1,37 @@
 import { db } from '@/lib/db';
 import { ActivityService, type TransactionalDbClient } from '@/lib/services/ActivityService';
 import { createLocalDateTime } from '@/lib/dateUtils';
-import { getWorkSessionElapsedSeconds, reconcileWorkSessionState } from '../utils/sessionDuration';
+import { getWeekDates } from '@/lib/recurrence';
+import {
+  getWorkSessionElapsedSeconds,
+  reconcileWorkSessionState,
+  type WorkSessionDurationInput,
+} from '../utils/sessionDuration';
+
+function formatSessionWithServerState<
+  T extends WorkSessionDurationInput & {
+    id: string;
+    userId: string;
+    date: string;
+    mode: string;
+    durationMinutes: number;
+    durationSeconds: number;
+    loggingMode: string;
+    manualMinutes: number;
+    endedAt: Date | null;
+    activityLog?: unknown;
+  },
+>(ws: T, nowMs: number) {
+  const reconciled = reconcileWorkSessionState(ws);
+  const elapsedSeconds = getWorkSessionElapsedSeconds(ws, nowMs);
+  const { activityLog: _activityLog, ...rest } = ws;
+  return {
+    ...rest,
+    status: reconciled.status,
+    startedAt: reconciled.startedAt,
+    elapsedSeconds,
+  };
+}
 
 export interface WorkSessionUpdateInput {
   mode?: string;
@@ -538,5 +568,124 @@ export class WorkSessionService {
       },
       orderBy: { date: 'asc' }
     });
+  }
+
+  /**
+   * Canonical server summary used identically by both Web and Mobile.
+   */
+  public static async getSessionSummary(
+    userId: string,
+    date: string,
+    startDate?: string | null,
+    endDate?: string | null
+  ) {
+    const [workHoursSetting, generalSetting] = await Promise.all([
+      db.userSetting.findUnique({
+        where: { userId_module: { userId, module: 'WORK_HOURS' } },
+      }),
+      db.userSetting.findUnique({
+        where: { userId_module: { userId, module: 'GENERAL' } },
+      }),
+    ]);
+
+    const workHoursCfg = workHoursSetting?.config as { weeklyGoal?: number; startOfWeek?: string } | null;
+    const generalCfg = generalSetting?.config as { weekStartDay?: 'monday' | 'sunday' } | null;
+    const weeklyGoal = typeof workHoursCfg?.weeklyGoal === 'number' ? workHoursCfg.weeklyGoal : 40;
+    const rawWeekStart = workHoursCfg?.startOfWeek ?? generalCfg?.weekStartDay;
+    const weekStartDay: 'monday' | 'sunday' = rawWeekStart === 'sunday' ? 'sunday' : 'monday';
+
+    const weekDates = getWeekDates(date, weekStartDay);
+
+    const [activeCandidates, rawSessionsForDate, rawWeekSessions, rawRangeSessions] = await Promise.all([
+      db.workSession.findMany({
+        where: {
+          userId,
+          status: { in: ['ACTIVE', 'PAUSED'] },
+          deletedAt: null,
+        },
+        include: { activityLog: { select: { payload: true } } },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      db.workSession.findMany({
+        where: {
+          userId,
+          date,
+          deletedAt: null,
+        },
+        include: { activityLog: { select: { payload: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      db.workSession.findMany({
+        where: {
+          userId,
+          date: { in: weekDates },
+          deletedAt: null,
+        },
+        include: { activityLog: { select: { payload: true } } },
+        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      }),
+      startDate && endDate
+        ? db.workSession.findMany({
+            where: {
+              userId,
+              date: { gte: startDate, lte: endDate },
+              deletedAt: null,
+            },
+            include: { activityLog: { select: { payload: true } } },
+            orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const now = Date.now();
+
+    const normalizedActiveCandidates = activeCandidates
+      .map((ws) => formatSessionWithServerState(ws, now))
+      .filter((ws) => ws.status === 'ACTIVE' || ws.status === 'PAUSED');
+
+    const activeSession =
+      normalizedActiveCandidates.find((ws) => ws.status === 'ACTIVE') ||
+      normalizedActiveCandidates[0] ||
+      null;
+
+    const sessionsForDate = rawSessionsForDate.map((ws) => formatSessionWithServerState(ws, now));
+    const sessionForDate =
+      sessionsForDate.find((ws) => ws.status === 'ACTIVE') ||
+      sessionsForDate.find((ws) => ws.status === 'PAUSED') ||
+      sessionsForDate[sessionsForDate.length - 1] ||
+      null;
+
+    const weekSessions = rawWeekSessions.map((ws) => formatSessionWithServerState(ws, now));
+    const rangeSessions = rawRangeSessions.map((ws) => formatSessionWithServerState(ws, now));
+
+    let weeklyOfficeSec = 0;
+    let weeklyWfhSec = 0;
+
+    for (const ws of weekSessions) {
+      if (ws.mode === 'office') {
+        weeklyOfficeSec += ws.elapsedSeconds;
+      } else {
+        weeklyWfhSec += ws.elapsedSeconds;
+      }
+    }
+
+    const weeklyOfficeHours = parseFloat((weeklyOfficeSec / 3600).toFixed(2));
+    const weeklyWfhHours = parseFloat((weeklyWfhSec / 3600).toFixed(2));
+    const weeklyTotalHours = parseFloat(((weeklyOfficeSec + weeklyWfhSec) / 3600).toFixed(2));
+
+    return {
+      activeSession,
+      sessionForDate,
+      sessionsForDate,
+      weekDates,
+      weekStartDay,
+      weekSessions,
+      rangeSessions,
+      weeklyTotalHours,
+      weeklyOfficeHours,
+      weeklyWfhHours,
+      weeklyGoal,
+      serverNow: new Date(now).toISOString(),
+    };
   }
 }

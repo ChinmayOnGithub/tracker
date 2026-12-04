@@ -95,7 +95,7 @@ describe('Mobile API Work Session & Weight Tracking Suite', () => {
       expect(data.success).toBe(true)
       expect(data.data.activeSession?.id).toBe('ws-123')
       expect(data.data.sessionsForDate?.length).toBe(1)
-      expect(data.data.weeklyGoal).toBe(27)
+      expect(data.data.weeklyGoal).toBe(40)
     })
 
     it('POST rejects invalid date format with VALIDATION_ERROR', async () => {

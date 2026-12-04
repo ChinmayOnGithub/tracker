@@ -1,10 +1,19 @@
 "use client"
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Briefcase, Clock, Play, Square, Pencil, Pause, RotateCcw } from 'lucide-react'
 import { Card, CardHeader, CardBody, Button, Input, ConfirmDialog } from '@/design-system'
 import { ActivityLog } from '@/types'
 import { createLocalDateTime } from '@/lib/dateUtils'
+import {
+  getWorkSessionSummaryAction,
+  startWorkSessionAction,
+  pauseWorkSessionAction,
+  resumeWorkSessionAction,
+  finishWorkSessionAction,
+  logManualWorkSessionAction,
+  deleteWorkSessionAction,
+} from '@/app/actions/work'
 
 interface WorkHoursWidgetProps {
   todayWorkLog: ActivityLog | null
@@ -130,68 +139,184 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const [clearedLogId, setClearedLogId] = useState<string | null>(null)
   const [lastClearedState, setLastClearedState] = useState<WorkFormState | null>(null)
   const [_showClearUndo, setShowClearUndo] = useState(false)
+  const [activeWorkSessionId, setActiveWorkSessionId] = useState<string | null>(null)
+  const [serverSnapshot, setServerSnapshot] = useState<{
+    baseElapsedSeconds: number
+    receivedAtMs: number
+    weeklyOfficeHours: number
+    weeklyWfhHours: number
+    weeklyGoal: number
+    hasLoaded: boolean
+  }>({
+    baseElapsedSeconds: 0,
+    receivedAtMs: Date.now(),
+    weeklyOfficeHours: 0,
+    weeklyWfhHours: 0,
+    weeklyGoal,
+    hasLoaded: false,
+  })
+  const summarySeqRef = useRef(0)
 
-  // Timer ticking for live display when RUNNING
+  const refreshFromServer = useCallback(async () => {
+    const seq = ++summarySeqRef.current
+    try {
+      const res = await getWorkSessionSummaryAction(todayStr)
+      if (!res.success || !res.summary || seq !== summarySeqRef.current) return
+      const s = res.summary
+      const receivedAtMs = Date.now()
+
+      const primary =
+        (s.activeSession?.date === todayStr ? s.activeSession : null) ||
+        s.sessionForDate ||
+        null
+
+      setActiveWorkSessionId(primary?.id ?? null)
+
+      const primaryStatus = primary?.status
+      const mappedState: WorkSessionState =
+        primaryStatus === 'ACTIVE'
+          ? 'running'
+          : primaryStatus === 'PAUSED'
+            ? 'paused'
+            : primaryStatus === 'COMPLETED'
+              ? 'completed'
+              : 'idle'
+
+      const primaryElapsed = primary?.elapsedSeconds ?? (
+        primary?.durationSeconds && primary.durationSeconds > 0
+          ? primary.durationSeconds
+          : (primary?.durationMinutes || 0) * 60
+      )
+
+      setServerSnapshot({
+        baseElapsedSeconds: primaryElapsed,
+        receivedAtMs,
+        weeklyOfficeHours: s.weeklyOfficeHours ?? 0,
+        weeklyWfhHours: s.weeklyWfhHours ?? 0,
+        weeklyGoal: typeof s.weeklyGoal === 'number' ? s.weeklyGoal : weeklyGoal,
+        hasLoaded: true,
+      })
+
+      if (primary) {
+        setFormState((prev) => ({
+          ...prev,
+          status: primary.mode === 'wfh' ? 'wfh' : 'office',
+          mode: primary.loggingMode === 'manual' ? 'manual' : 'time',
+          sessionState: mappedState,
+          accumulatedSeconds: primaryElapsed,
+          currentSegmentStartedAt: primary.startedAt ? new Date(primary.startedAt).toISOString() : null,
+          inTime: primary.startedAt
+            ? `${String(new Date(primary.startedAt).getHours()).padStart(2, '0')}:${String(new Date(primary.startedAt).getMinutes()).padStart(2, '0')}`
+            : prev.inTime,
+          outTime: primary.endedAt
+            ? `${String(new Date(primary.endedAt).getHours()).padStart(2, '0')}:${String(new Date(primary.endedAt).getMinutes()).padStart(2, '0')}`
+            : '',
+          manualHours: primary.loggingMode === 'manual' ? parseFloat((primaryElapsed / 3600).toFixed(2)) : prev.manualHours,
+        }))
+      }
+    } catch {
+      // Non-fatal: retain current state if background sync fails
+    }
+  }, [todayStr, weeklyGoal])
+
+  useEffect(() => {
+    void refreshFromServer()
+  }, [refreshFromServer])
+
+  // Synchronize when tab returns to focus/visibility
+  useEffect(() => {
+    const onVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void refreshFromServer()
+      }
+    }
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [refreshFromServer])
+
+  // Timer ticking for live display + 5s authoritative server sync when RUNNING
   useEffect(() => {
     let interval: Timer | null = null
+    let syncInterval: Timer | null = null
     if (formState.sessionState === 'running') {
       interval = setInterval(() => {
         setNowTimestamp(Date.now())
       }, 1000)
+      syncInterval = setInterval(() => {
+        void refreshFromServer()
+      }, 5000)
     }
     return () => {
       if (interval) clearInterval(interval)
+      if (syncInterval) clearInterval(syncInterval)
     }
-  }, [formState.sessionState])
+  }, [formState.sessionState, refreshFromServer])
 
-  // Calculate current elapsed seconds: accumulated duration + elapsed duration in current active segment
+  // Clock-skew-independent display interpolation anchored to server's elapsedSeconds & local receivedAtMs
   const currentElapsedSeconds = useMemo(() => {
-    if (formState.sessionState === 'running' && formState.currentSegmentStartedAt) {
-      const segmentStartMs = new Date(formState.currentSegmentStartedAt).getTime()
-      const segmentElapsedSec = Math.max(0, Math.floor((nowTimestamp - segmentStartMs) / 1000))
-      return formState.accumulatedSeconds + segmentElapsedSec
+    if (formState.sessionState === 'running') {
+      if (serverSnapshot.hasLoaded) {
+        const deltaSec = Math.max(0, Math.floor((nowTimestamp - serverSnapshot.receivedAtMs) / 1000))
+        return serverSnapshot.baseElapsedSeconds + deltaSec
+      }
+      if (formState.currentSegmentStartedAt) {
+        const segmentStartMs = new Date(formState.currentSegmentStartedAt).getTime()
+        const segmentElapsedSec = Math.max(0, Math.floor((nowTimestamp - segmentStartMs) / 1000))
+        return formState.accumulatedSeconds + segmentElapsedSec
+      }
     }
-    return formState.accumulatedSeconds
-  }, [formState.sessionState, formState.currentSegmentStartedAt, formState.accumulatedSeconds, nowTimestamp])
+    return serverSnapshot.hasLoaded ? serverSnapshot.baseElapsedSeconds : formState.accumulatedSeconds
+  }, [formState.sessionState, formState.currentSegmentStartedAt, formState.accumulatedSeconds, nowTimestamp, serverSnapshot])
 
-  // Stats calculation
+  // Stats calculation — prefer authoritative serverSummary (sums all WorkSessions), fall back to logs prop
   const weeklyWorkLogs = useMemo(() => {
     return workTemplateId
       ? logs.filter(l => l.activityId === workTemplateId && weekDates.includes(l.date))
       : []
   }, [workTemplateId, logs, weekDates])
 
+  const effectiveWeeklyGoal = serverSnapshot.hasLoaded ? serverSnapshot.weeklyGoal : weeklyGoal
+
   const totalOfficeHours = useMemo(() => {
+    if (serverSnapshot.hasLoaded) return serverSnapshot.weeklyOfficeHours
     return weeklyWorkLogs
       .filter(l => l.status === 'done')
       .reduce((sum, l) => sum + (l.amount ?? 0), 0)
-  }, [weeklyWorkLogs])
+  }, [serverSnapshot.hasLoaded, serverSnapshot.weeklyOfficeHours, weeklyWorkLogs])
 
   const totalWfhHours = useMemo(() => {
+    if (serverSnapshot.hasLoaded) return serverSnapshot.weeklyWfhHours
     return weeklyWorkLogs
       .filter(l => l.status === 'wfh')
       .reduce((sum, l) => sum + (l.amount ?? 0), 0)
-  }, [weeklyWorkLogs])
+  }, [serverSnapshot.hasLoaded, serverSnapshot.weeklyWfhHours, weeklyWorkLogs])
 
-  // Keep completed office time separate from the active session so the bar
-  // communicates stable history (green) versus live work (blue).
+  // Live increment since server snapshot (zero double-counting)
   const currentOfficeSessionHours = useMemo(() => {
-    if (formState.status !== 'office') return 0
+    if (formState.status !== 'office' || formState.sessionState !== 'running') return 0
+    if (serverSnapshot.hasLoaded) {
+      const deltaSec = Math.max(0, Math.floor((nowTimestamp - serverSnapshot.receivedAtMs) / 1000))
+      return deltaSec / 3600
+    }
     return calculateLiveOfficeSessionSeconds(
       formState.sessionState,
       currentElapsedSeconds,
       formState.accumulatedSeconds,
     ) / 3600
-  }, [formState.status, formState.sessionState, currentElapsedSeconds, formState.accumulatedSeconds])
+  }, [formState.status, formState.sessionState, currentElapsedSeconds, formState.accumulatedSeconds, nowTimestamp, serverSnapshot])
 
   const trackedOfficeHours = totalOfficeHours + currentOfficeSessionHours
-  const completedBarWidth = weeklyGoal > 0
-    ? Math.min(100, (totalOfficeHours / weeklyGoal) * 100)
+  const completedBarWidth = effectiveWeeklyGoal > 0
+    ? Math.min(100, (totalOfficeHours / effectiveWeeklyGoal) * 100)
     : 0
-  const currentBarWidth = weeklyGoal > 0
-    ? Math.min(Math.max(0, 100 - completedBarWidth), (currentOfficeSessionHours / weeklyGoal) * 100)
+  const currentBarWidth = effectiveWeeklyGoal > 0
+    ? Math.min(Math.max(0, 100 - completedBarWidth), (currentOfficeSessionHours / effectiveWeeklyGoal) * 100)
     : 0
-  const isGoalMet = trackedOfficeHours >= weeklyGoal
+  const isGoalMet = trackedOfficeHours >= effectiveWeeklyGoal
 
   const getLocalTimeStr = () => {
     const now = new Date()
@@ -295,94 +420,100 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     }
   }, [workTemplateId, isLoggingWork, todayStr, logWorkPresenceAction])
 
-  // Explicit Start (Transitions from IDLE to RUNNING)
+  // Explicit Start via canonical WorkSessionService
   const handleStartSession = async (chosenStatus: 'office' | 'wfh') => {
     if (isLoggingWork || formState.sessionState === 'running') return
     setValidationError(null)
-
-    const now = new Date()
-    const nowTime = getLocalTimeStr()
-    const isNewSession = formState.sessionState === 'completed' || formState.sessionState === 'idle'
-    const effectiveInTime = formState.inTime || nowTime
-    let effectiveStart: Date
-
+    setIsLoggingWork(true)
+    setPendingAction('start')
     try {
-      effectiveStart = formState.inTime ? createLocalDateTime(todayStr, effectiveInTime) : now
+      const res = await startWorkSessionAction({
+        date: todayStr,
+        mode: chosenStatus,
+        inTime: formState.inTime || undefined,
+      })
+      if (!res.success) {
+        throw new Error(res.error || 'Failed to start work session.')
+      }
+      await refreshFromServer()
     } catch (err) {
-      setValidationError(err instanceof Error ? err.message : 'Invalid start time')
-      return
+      setValidationError(err instanceof Error ? err.message : 'Failed to start work session.')
+    } finally {
+      setIsLoggingWork(false)
+      setPendingAction(null)
     }
-
-    if (effectiveStart.getTime() > now.getTime()) {
-      setValidationError('Start time cannot be in the future.')
-      return
-    }
-
-    const updated: WorkFormState = {
-      ...formState,
-      status: chosenStatus,
-      mode: 'time',
-      sessionState: 'running',
-      inTime: effectiveInTime,
-      outTime: '',
-      currentSegmentStartedAt: effectiveStart.toISOString(),
-      // A completed session is a new session; never carry its old duration/start time forward.
-      accumulatedSeconds: isNewSession ? 0 : formState.accumulatedSeconds,
-    }
-    setFormState(updated)
-    await handleSaveWorkPresence(updated, 'start')
   }
 
-  // Explicit Pause (Transitions from RUNNING to PAUSED without losing elapsed time)
+  // Explicit Pause via canonical WorkSessionService (server computes segment duration)
   const handlePauseSession = async () => {
     if (isLoggingWork || formState.sessionState !== 'running') return
-    const nowMs = Date.now()
-    const segmentStartMs = formState.currentSegmentStartedAt ? new Date(formState.currentSegmentStartedAt).getTime() : nowMs
-    const segmentSec = Math.max(0, Math.floor((nowMs - segmentStartMs) / 1000))
-    const totalAccumulated = formState.accumulatedSeconds + segmentSec
-
-    const updated: WorkFormState = {
-      ...formState,
-      sessionState: 'paused',
-      accumulatedSeconds: totalAccumulated,
-      currentSegmentStartedAt: null,
+    setValidationError(null)
+    setIsLoggingWork(true)
+    setPendingAction('pause')
+    try {
+      if (activeWorkSessionId) {
+        const res = await pauseWorkSessionAction(activeWorkSessionId)
+        if (!res.success) {
+          throw new Error(res.error || 'Failed to pause work session.')
+        }
+        await refreshFromServer()
+      } else {
+        await handleSaveWorkPresence({ ...formState, sessionState: 'paused', currentSegmentStartedAt: null }, 'pause')
+      }
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Failed to pause work session.')
+    } finally {
+      setIsLoggingWork(false)
+      setPendingAction(null)
     }
-    setFormState(updated)
-    await handleSaveWorkPresence(updated, 'pause')
   }
 
-  // Explicit Resume (Transitions from PAUSED to RUNNING, continuing from previous accumulated time)
+  // Explicit Resume via canonical WorkSessionService
   const handleResumeSession = async () => {
     if (isLoggingWork || formState.sessionState !== 'paused') return
-    const nowIso = new Date().toISOString()
-    const updated: WorkFormState = {
-      ...formState,
-      sessionState: 'running',
-      currentSegmentStartedAt: nowIso,
+    setValidationError(null)
+    setIsLoggingWork(true)
+    setPendingAction('resume')
+    try {
+      if (activeWorkSessionId) {
+        const res = await resumeWorkSessionAction(activeWorkSessionId)
+        if (!res.success) {
+          throw new Error(res.error || 'Failed to resume work session.')
+        }
+        await refreshFromServer()
+      } else {
+        await handleSaveWorkPresence({ ...formState, sessionState: 'running', currentSegmentStartedAt: new Date().toISOString() }, 'resume')
+      }
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Failed to resume work session.')
+    } finally {
+      setIsLoggingWork(false)
+      setPendingAction(null)
     }
-    setFormState(updated)
-    await handleSaveWorkPresence(updated, 'resume')
   }
 
-  // Explicit Finish Day (Transitions from RUNNING or PAUSED to COMPLETED)
+  // Explicit Finish Day via canonical WorkSessionService (server computes final duration)
   const handleFinishSession = async () => {
     if (isLoggingWork) return
-    const nowTime = getLocalTimeStr()
-    let totalSec = formState.accumulatedSeconds
-    if (formState.sessionState === 'running' && formState.currentSegmentStartedAt) {
-      const segmentStartMs = new Date(formState.currentSegmentStartedAt).getTime()
-      totalSec += Math.max(0, Math.floor((Date.now() - segmentStartMs) / 1000))
+    setValidationError(null)
+    setIsLoggingWork(true)
+    setPendingAction('finish')
+    try {
+      if (activeWorkSessionId) {
+        const res = await finishWorkSessionAction(activeWorkSessionId)
+        if (!res.success) {
+          throw new Error(res.error || 'Failed to finish work session.')
+        }
+        await refreshFromServer()
+      } else {
+        await handleSaveWorkPresence({ ...formState, sessionState: 'completed', outTime: getLocalTimeStr(), currentSegmentStartedAt: null }, 'finish')
+      }
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Failed to finish work session.')
+    } finally {
+      setIsLoggingWork(false)
+      setPendingAction(null)
     }
-
-    const updated: WorkFormState = {
-      ...formState,
-      sessionState: 'completed',
-      outTime: nowTime,
-      accumulatedSeconds: totalSec,
-      currentSegmentStartedAt: null,
-    }
-    setFormState(updated)
-    await handleSaveWorkPresence(updated, 'finish')
   }
 
   const handleClearPresence = () => {
@@ -392,6 +523,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
   const confirmClearPresence = async () => {
     setIsClearConfirmOpen(false)
+    setValidationError(null)
+    setIsLoggingWork(true)
+    setPendingAction('clear')
 
     const previousState = formState
     const clearedState: WorkFormState = {
@@ -403,15 +537,32 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       outTime: '',
     }
 
-    const saved = await handleSaveWorkPresence({
-      ...clearedState,
-      status: 'cleared',
-    }, 'clear')
-    if (saved) {
-      setFormState(clearedState)
-      setLastClearedState(previousState)
-      setClearedLogId(todayWorkLog?.id || null)
-      setShowClearUndo(!!todayWorkLog?.id)
+    try {
+      if (activeWorkSessionId) {
+        const res = await deleteWorkSessionAction(activeWorkSessionId)
+        if (!res.success) {
+          throw new Error(res.error || 'Failed to clear work session.')
+        }
+        setFormState(clearedState)
+        setActiveWorkSessionId(null)
+        await refreshFromServer()
+      } else {
+        const saved = await handleSaveWorkPresence({
+          ...clearedState,
+          status: 'cleared',
+        }, 'clear')
+        if (saved) {
+          setFormState(clearedState)
+          setLastClearedState(previousState)
+          setClearedLogId(todayWorkLog?.id || null)
+          setShowClearUndo(!!todayWorkLog?.id)
+        }
+      }
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Failed to clear work session.')
+    } finally {
+      setIsLoggingWork(false)
+      setPendingAction(null)
     }
   }
 
@@ -751,6 +902,35 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                 <div className="flex gap-2">
                   <Button
                     onClick={() => {
+                      if (formState.mode === 'manual' && !isEditingTimes) {
+                        const hours = formState.manualHours
+                        if (!Number.isFinite(hours) || hours < 0.25 || hours > 24) {
+                          setValidationError('Please enter a valid number of hours between 0.25 and 24.')
+                          return
+                        }
+                        setValidationError(null)
+                        setIsLoggingWork(true)
+                        setPendingAction('save')
+                        void logManualWorkSessionAction({
+                          date: todayStr,
+                          mode: formState.status === 'wfh' ? 'wfh' : 'office',
+                          durationMinutes: Math.round(hours * 60),
+                        })
+                          .then(async (res) => {
+                            if (!res.success) {
+                              throw new Error(res.error || 'Failed to log manual session.')
+                            }
+                            await refreshFromServer()
+                          })
+                          .catch((err) => {
+                            setValidationError(err instanceof Error ? err.message : 'Failed to log manual session.')
+                          })
+                          .finally(() => {
+                            setIsLoggingWork(false)
+                            setPendingAction(null)
+                          })
+                        return
+                      }
                       if (isEditingTimes && formState.mode === 'time' && formState.inTime && formState.outTime) {
                         const computedSeconds = computeDurationSeconds(formState.inTime, formState.outTime)
                         const updated: WorkFormState = {
@@ -821,7 +1001,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
           <div className="flex items-center justify-between text-[10px] font-bold text-[var(--color-text-muted)]">
             <span>Weekly Office Presence</span>
             <span className="font-mono text-[var(--color-text-main)] tabular-nums">
-              {trackedOfficeHours.toFixed(2)}h / {weeklyGoal.toFixed(2)}h
+              {trackedOfficeHours.toFixed(2)}h / {effectiveWeeklyGoal.toFixed(2)}h
             </span>
           </div>
 
@@ -860,7 +1040,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               )}
             </div>
             <span className="font-mono tabular-nums">
-              {isGoalMet ? '🎉 Weekly Goal Met!' : `${Math.max(0, weeklyGoal - trackedOfficeHours).toFixed(2)}h remaining`}
+              {isGoalMet ? '🎉 Weekly Goal Met!' : `${Math.max(0, effectiveWeeklyGoal - trackedOfficeHours).toFixed(2)}h remaining`}
             </span>
           </div>
 

@@ -1,39 +1,7 @@
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { AuthService } from '@/lib/services/AuthService'
 import { WorkSessionService } from '@/modules/work/services/WorkSessionService'
-import {
-  getWorkSessionElapsedSeconds,
-  reconcileWorkSessionState,
-  type WorkSessionDurationInput,
-} from '@/modules/work/utils/sessionDuration'
-import { db } from '@/lib/db'
-import { getWeekDates } from '@/lib/recurrence'
 import { z } from 'zod'
-
-function formatSessionWithServerState<
-  T extends WorkSessionDurationInput & {
-    id: string
-    userId: string
-    date: string
-    mode: string
-    durationMinutes: number
-    durationSeconds: number
-    loggingMode: string
-    manualMinutes: number
-    endedAt: Date | null
-    activityLog?: unknown
-  },
->(ws: T, nowMs: number) {
-  const reconciled = reconcileWorkSessionState(ws)
-  const elapsedSeconds = getWorkSessionElapsedSeconds(ws, nowMs)
-  const { activityLog: _activityLog, ...rest } = ws
-  return {
-    ...rest,
-    status: reconciled.status,
-    startedAt: reconciled.startedAt,
-    elapsedSeconds,
-  }
-}
 
 const startOrManualSchema = z.object({
   action: z.enum(['start', 'manual']),
@@ -62,114 +30,8 @@ export async function GET(request: Request) {
     const startDate = searchParams.get('startDate')
     const endDate = searchParams.get('endDate')
 
-    const [workHoursSetting, generalSetting] = await Promise.all([
-      db.userSetting.findUnique({
-        where: { userId_module: { userId: user.id, module: 'WORK_HOURS' } },
-      }),
-      db.userSetting.findUnique({
-        where: { userId_module: { userId: user.id, module: 'GENERAL' } },
-      }),
-    ])
-    const workHoursCfg = workHoursSetting?.config as { weeklyGoal?: number; startOfWeek?: string } | null
-    const generalCfg = generalSetting?.config as { weekStartDay?: 'monday' | 'sunday' } | null
-    const weeklyGoal = typeof workHoursCfg?.weeklyGoal === 'number' ? workHoursCfg.weeklyGoal : 27
-    const rawWeekStart = workHoursCfg?.startOfWeek ?? generalCfg?.weekStartDay
-    const weekStartDay: 'monday' | 'sunday' = rawWeekStart === 'sunday' ? 'sunday' : 'monday'
-
-    const weekDates = getWeekDates(date, weekStartDay)
-
-    const [activeCandidates, rawSessionsForDate, rawWeekSessions, rawRangeSessions] = await Promise.all([
-      db.workSession.findMany({
-        where: {
-          userId: user.id,
-          status: { in: ['ACTIVE', 'PAUSED'] },
-          deletedAt: null,
-        },
-        include: { activityLog: { select: { payload: true } } },
-        orderBy: { updatedAt: 'desc' },
-      }),
-      db.workSession.findMany({
-        where: {
-          userId: user.id,
-          date,
-          deletedAt: null,
-        },
-        include: { activityLog: { select: { payload: true } } },
-        orderBy: { createdAt: 'asc' },
-      }),
-      db.workSession.findMany({
-        where: {
-          userId: user.id,
-          date: { in: weekDates },
-          deletedAt: null,
-        },
-        include: { activityLog: { select: { payload: true } } },
-        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
-      }),
-      startDate && endDate
-        ? db.workSession.findMany({
-            where: {
-              userId: user.id,
-              date: { gte: startDate, lte: endDate },
-              deletedAt: null,
-            },
-            include: { activityLog: { select: { payload: true } } },
-            orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
-          })
-        : Promise.resolve([]),
-    ])
-
-    const now = Date.now()
-
-    const normalizedActiveCandidates = activeCandidates
-      .map((ws) => formatSessionWithServerState(ws, now))
-      .filter((ws) => ws.status === 'ACTIVE' || ws.status === 'PAUSED')
-
-    const activeSession =
-      normalizedActiveCandidates.find((ws) => ws.status === 'ACTIVE') ||
-      normalizedActiveCandidates[0] ||
-      null
-
-    const sessionsForDate = rawSessionsForDate.map((ws) => formatSessionWithServerState(ws, now))
-    const sessionForDate =
-      sessionsForDate.find((ws) => ws.status === 'ACTIVE') ||
-      sessionsForDate.find((ws) => ws.status === 'PAUSED') ||
-      sessionsForDate[sessionsForDate.length - 1] ||
-      null
-
-    const weekSessions = rawWeekSessions.map((ws) => formatSessionWithServerState(ws, now))
-    const rangeSessions = rawRangeSessions.map((ws) => formatSessionWithServerState(ws, now))
-
-    // Compute weekly hours with 2 decimal precision from reconciled sessions
-    let weeklyOfficeSec = 0
-    let weeklyWfhSec = 0
-
-    for (const ws of weekSessions) {
-      if (ws.mode === 'office') {
-        weeklyOfficeSec += ws.elapsedSeconds
-      } else {
-        weeklyWfhSec += ws.elapsedSeconds
-      }
-    }
-
-    const weeklyOfficeHours = parseFloat((weeklyOfficeSec / 3600).toFixed(2))
-    const weeklyWfhHours = parseFloat((weeklyWfhSec / 3600).toFixed(2))
-    const weeklyTotalHours = parseFloat(((weeklyOfficeSec + weeklyWfhSec) / 3600).toFixed(2))
-
-    return apiSuccess({
-      activeSession,
-      sessionForDate,
-      sessionsForDate,
-      weekDates,
-      weekStartDay,
-      weekSessions,
-      rangeSessions,
-      weeklyTotalHours,
-      weeklyOfficeHours,
-      weeklyWfhHours,
-      weeklyGoal,
-      serverNow: new Date(now).toISOString(),
-    })
+    const summary = await WorkSessionService.getSessionSummary(user.id, date, startDate, endDate)
+    return apiSuccess(summary)
   } catch (error) {
     console.error('[MobileWorkSession GET] Internal error:', error)
     return apiError('INTERNAL_ERROR', 'Failed to retrieve work session', 500)
