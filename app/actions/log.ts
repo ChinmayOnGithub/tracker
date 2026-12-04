@@ -307,11 +307,21 @@ export async function logWorkPresence(data: {
 
       if (data.status === 'cleared') {
         if (existing) await ActivityService.deleteLog(user.id, existing.id, tx)
+        await tx.workSession.updateMany({
+          where: { userId: user.id, date: data.date, deletedAt: null },
+          data: { deletedAt: new Date() },
+        })
         return null
       }
 
       const logStatus = data.status === 'office' ? 'done' : 'wfh'
       const sessionState = data.sessionState || (data.outTime ? 'completed' : 'running')
+      const wsStatus =
+        data.loggingMode === 'manual' || sessionState === 'completed'
+          ? 'COMPLETED'
+          : sessionState === 'paused'
+            ? 'PAUSED'
+            : 'ACTIVE'
       const accumulatedSeconds = data.accumulatedSeconds !== undefined && data.accumulatedSeconds !== null
         ? Math.max(0, Math.round(data.accumulatedSeconds))
         : (data.hours ? Math.max(0, Math.round(data.hours * 3600)) : 0)
@@ -339,12 +349,21 @@ export async function logWorkPresence(data: {
             userId: user.id,
             date: data.date,
             mode: data.status,
-            startedAt: data.currentSegmentStartedAt
-              ? new Date(data.currentSegmentStartedAt)
-              : (data.inTime ? createLocalDateTime(data.date, data.inTime) : null),
-            endedAt: sessionState === 'completed' && data.outTime
-              ? createLocalDateTime(data.date, data.outTime)
-              : null,
+            status: wsStatus,
+            startedAt:
+              wsStatus === 'ACTIVE'
+                ? data.currentSegmentStartedAt
+                  ? new Date(data.currentSegmentStartedAt)
+                  : data.inTime
+                    ? createLocalDateTime(data.date, data.inTime)
+                    : new Date()
+                : null,
+            endedAt:
+              wsStatus === 'COMPLETED'
+                ? data.outTime
+                  ? createLocalDateTime(data.date, data.outTime)
+                  : new Date()
+                : null,
             durationMinutes: Math.round(accumulatedSeconds / 60),
             durationSeconds: accumulatedSeconds,
             loggingMode: data.loggingMode || 'timer',
@@ -357,10 +376,19 @@ export async function logWorkPresence(data: {
           where: { id: wsId, userId: user.id, date: data.date, deletedAt: null },
           data: {
             mode: data.status,
-            startedAt: data.currentSegmentStartedAt ? new Date(data.currentSegmentStartedAt) : undefined,
-            endedAt: sessionState === 'completed' && data.outTime
-              ? createLocalDateTime(data.date, data.outTime)
-              : (sessionState === 'running' ? null : undefined),
+            status: wsStatus,
+            startedAt:
+              wsStatus === 'ACTIVE'
+                ? data.currentSegmentStartedAt
+                  ? new Date(data.currentSegmentStartedAt)
+                  : undefined
+                : null,
+            endedAt:
+              wsStatus === 'COMPLETED'
+                ? data.outTime
+                  ? createLocalDateTime(data.date, data.outTime)
+                  : new Date()
+                : null,
             durationMinutes: Math.round(accumulatedSeconds / 60),
             durationSeconds: accumulatedSeconds,
             loggingMode: data.loggingMode || 'timer',

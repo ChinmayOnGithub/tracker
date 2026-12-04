@@ -1,6 +1,7 @@
 import { db } from '@/lib/db';
 import { ActivityService, type TransactionalDbClient } from '@/lib/services/ActivityService';
 import { createLocalDateTime } from '@/lib/dateUtils';
+import { getWorkSessionElapsedSeconds } from '../utils/sessionDuration';
 
 export interface WorkSessionUpdateInput {
   mode?: string;
@@ -302,6 +303,7 @@ export class WorkSessionService {
         where: { id },
         data: {
           status: 'COMPLETED',
+          startedAt: null,
           endedAt: now,
           durationSeconds: totalSeconds,
           durationMinutes: finalDurationMinutes
@@ -415,15 +417,24 @@ export class WorkSessionService {
         tx
       );
 
-      const hours = parseFloat((params.durationMinutes / 60).toFixed(2));
+      const daySessions = await tx.workSession.findMany({
+        where: { userId: params.userId, date: params.date, deletedAt: null },
+      });
+      const totalDaySeconds = daySessions.reduce(
+        (sum, s) => sum + getWorkSessionElapsedSeconds(s),
+        0
+      );
+      const totalDayHours = parseFloat((totalDaySeconds / 3600).toFixed(2));
+      const totalDayMinutes = Math.round(totalDaySeconds / 60);
+
       await ActivityService.logActivity({
         userId: params.userId,
         templateId: template.id,
         date: params.date,
         status: params.mode === 'office' ? 'done' : 'wfh',
         workSessionId: session.id,
-        amount: hours,
-        note: `Manually logged work: ${Math.floor(params.durationMinutes / 60)}h ${params.durationMinutes % 60}m (${params.mode.toUpperCase()})`
+        amount: totalDayHours,
+        note: `Logged work: ${Math.floor(totalDayMinutes / 60)}h ${totalDayMinutes % 60}m (${params.mode.toUpperCase()})`
       }, tx);
 
       return session;
@@ -453,10 +464,32 @@ export class WorkSessionService {
         data: { deletedAt: new Date() }
       });
 
-      await tx.activityLog.updateMany({
-        where: { workSessionId: id, userId, deletedAt: null },
-        data: { deletedAt: new Date() }
+      const remainingSessions = await tx.workSession.findMany({
+        where: { userId, date: session.date, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
       });
+
+      if (remainingSessions.length === 0) {
+        await tx.activityLog.updateMany({
+          where: { workSessionId: id, userId, deletedAt: null },
+          data: { deletedAt: new Date() }
+        });
+      } else {
+        const latestRemaining = remainingSessions[0];
+        const totalRemainingSeconds = remainingSessions.reduce(
+          (sum, s) => sum + getWorkSessionElapsedSeconds(s),
+          0
+        );
+        const remainingHours = parseFloat((totalRemainingSeconds / 3600).toFixed(2));
+        await tx.activityLog.updateMany({
+          where: { workSessionId: id, userId, deletedAt: null },
+          data: {
+            workSessionId: latestRemaining.id,
+            amount: remainingHours,
+            status: latestRemaining.mode === 'office' ? 'done' : 'wfh',
+          }
+        });
+      }
     });
   }
 

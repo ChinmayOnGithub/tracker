@@ -35,7 +35,7 @@ const SETTINGS_DEFAULTS: TrackerMobileSettings = {
     animations: 'on',
   },
   workHours: {
-    weeklyGoal: 40,
+    weeklyGoal: 27,
     startOfWeek: 'monday',
     workingHoursStart: '09:00',
     workingHoursEnd: '18:00',

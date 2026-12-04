@@ -3,6 +3,7 @@ import { CalendarService } from './CalendarService'
 import { CalendarMonthSummaryDTO } from '../dto/CalendarMonthSummaryDTO'
 import { CalendarWeekDTO, CalendarWeekDayDTO, CalendarWeekEventDTO } from '../dto/CalendarWeekDTO'
 import { CalendarDayDTO, CalendarDayEventDTO } from '../dto/CalendarDayDTO'
+import { getWorkedHoursByDate } from '@/modules/work/utils/sessionDuration'
 
 function getDateStrInTimezone(d: Date, timezone?: string): string {
   if (!timezone) {
@@ -76,8 +77,11 @@ export class CalendarAggregationService {
       },
     })
 
-    // 5. Fetch journal entries, weight records, leave records in the month
-    const [journalEntries, weightRecords, leaveRecords] = await Promise.all([
+    // 5. Fetch journal entries, weight records, leave records, and work sessions in the month
+    const monthDaysCount = new Date(year, month, 0).getDate()
+    const monthStartStr = `${year}-${String(month).padStart(2, '0')}-01`
+    const monthEndStr = `${year}-${String(month).padStart(2, '0')}-${String(monthDaysCount).padStart(2, '0')}`
+    const [journalEntries, weightRecords, leaveRecords, workSessions] = await Promise.all([
       db.journalEntry.findMany({
         where: { userId, deletedAt: null, journalDate: { gte: startOfMonth, lte: endOfMonth } },
       }),
@@ -93,7 +97,12 @@ export class CalendarAggregationService {
           endDate: { gte: startOfMonth },
         },
       }),
+      db.workSession.findMany({
+        where: { userId, deletedAt: null, date: { gte: monthStartStr, lte: monthEndStr } },
+        include: { activityLog: { select: { payload: true } } },
+      }),
     ])
+    const workedHoursByDate = getWorkedHoursByDate(workSessions)
 
     // Helper map to quickly find things by date string "YYYY-MM-DD"
     const daysCount = new Date(year, month, 0).getDate()
@@ -117,9 +126,10 @@ export class CalendarAggregationService {
       const dayTaskLogs = dayLogs.filter(l => taskTemplateIds.includes(l.activityId))
       const taskCount = dayTaskLogs.length
 
-      // Filter worked hours
+      // Filter worked hours (canonical source: WorkSession records, fallback to ActivityLog)
       const workLog = workTemplateId ? dayLogs.find(l => l.activityId === workTemplateId) : null
-      const workedHours = workLog ? (workLog.amount ?? 0) : 0
+      const sessionHours = workedHoursByDate.get(dateStr)
+      const workedHours = sessionHours !== undefined ? sessionHours : (workLog ? (workLog.amount ?? 0) : 0)
 
       // Check journal, weight, leave
       const hasJournal = journalEntries.some(j => j.journalDate.toISOString().split('T')[0] === dateStr)
@@ -205,16 +215,24 @@ export class CalendarAggregationService {
       },
     })
 
-    // 3. Fetch leaves
-    const leaves = await db.leaveRecord.findMany({
-      where: {
-        userId,
-        status: 'APPROVED',
-        deletedAt: null,
-        startDate: { lte: endOfWeek },
-        endDate: { gte: startOfWeek },
-      },
-    })
+    // 3. Fetch leaves and work sessions
+    const weekEndStr = new Date(startOfWeek.getTime() + 6 * 24 * 3600 * 1000).toISOString().split('T')[0]
+    const [leaves, workSessions] = await Promise.all([
+      db.leaveRecord.findMany({
+        where: {
+          userId,
+          status: 'APPROVED',
+          deletedAt: null,
+          startDate: { lte: endOfWeek },
+          endDate: { gte: startOfWeek },
+        },
+      }),
+      db.workSession.findMany({
+        where: { userId, deletedAt: null, date: { gte: startOfWeekStr, lte: weekEndStr } },
+        include: { activityLog: { select: { payload: true } } },
+      }),
+    ])
+    const workedHoursByDate = getWorkedHoursByDate(workSessions)
 
     const days: CalendarWeekDayDTO[] = []
 
@@ -254,9 +272,10 @@ export class CalendarAggregationService {
         }
       })
 
-      // Get worked hours from logs
+      // Get worked hours from WorkSession records (fallback to ActivityLog)
       const workLog = workTemplateId ? dayLogs.find(l => l.activityId === workTemplateId) : null
-      const workedHours = workLog ? (workLog.amount ?? 0) : 0
+      const sessionHours = workedHoursByDate.get(dateStr)
+      const workedHours = sessionHours !== undefined ? sessionHours : (workLog ? (workLog.amount ?? 0) : 0)
 
       // Check if leave exists on this day
       const isLeave = leaves.some(l => {
@@ -324,16 +343,35 @@ export class CalendarAggregationService {
       }
     })
 
-    // 3. Work hours
-    const workTemplate = await db.activityTemplate.findFirst({
-      where: { userId, name: 'Work Tracker', deletedAt: null },
-    })
+    // 3. Work hours (canonical source: WorkSession records)
+    const [workTemplate, dayWorkSessions] = await Promise.all([
+      db.activityTemplate.findFirst({
+        where: { userId, name: 'Work Tracker', deletedAt: null },
+      }),
+      db.workSession.findMany({
+        where: { userId, date: dateStr, deletedAt: null },
+        include: { activityLog: { select: { payload: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ])
     const workLog = workTemplate ? dayLogs.find(l => l.activityId === workTemplate.id) : null
-    
+    const dayWorkedHoursMap = getWorkedHoursByDate(dayWorkSessions)
+    const sessionDayHours = dayWorkedHoursMap.get(dateStr)
+    const dayWorkedHours = sessionDayHours !== undefined ? sessionDayHours : (workLog ? (workLog.amount ?? 0) : 0)
+
     let workStatus: 'office' | 'wfh' | 'cleared' = 'cleared'
     let workDetails = null
 
-    if (workLog) {
+    if (dayWorkSessions.length > 0) {
+      const latestSession = dayWorkSessions[dayWorkSessions.length - 1]
+      workStatus = latestSession.mode === 'wfh' ? 'wfh' : 'office'
+      const payload = workLog?.payload as Record<string, unknown> | null
+      workDetails = {
+        inTime: (payload?.inTime as string) || undefined,
+        outTime: (payload?.outTime as string) || undefined,
+        hours: dayWorkedHours,
+      }
+    } else if (workLog) {
       workStatus = workLog.status === 'wfh' ? 'wfh' : 'office'
       const payload = workLog.payload as Record<string, unknown> | null
       workDetails = {
@@ -409,7 +447,7 @@ export class CalendarAggregationService {
       date: dateStr,
       events: dayEvents,
       tasks,
-      workedHours: workLog ? (workLog.amount ?? 0) : 0,
+      workedHours: dayWorkedHours,
       workStatus,
       workDetails,
       journalEntry,

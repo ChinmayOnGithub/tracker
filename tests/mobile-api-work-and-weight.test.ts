@@ -70,6 +70,8 @@ describe('Mobile API Work Session & Weight Tracking Suite', () => {
       }
 
       db.workSession.findFirst = mock(() => Promise.resolve(mockSession)) as unknown as typeof db.workSession.findFirst
+      db.workSession.findMany = mock(() => Promise.resolve([mockSession])) as unknown as typeof db.workSession.findMany
+      db.userSetting.findUnique = mock(() => Promise.resolve(null)) as unknown as typeof db.userSetting.findUnique
 
       const req = new Request('http://localhost/api/mobile/v1/work/session?date=2026-10-02', {
         headers: { Authorization: `Bearer ${aliceToken}` },
@@ -79,6 +81,8 @@ describe('Mobile API Work Session & Weight Tracking Suite', () => {
       const data = await res.json()
       expect(data.success).toBe(true)
       expect(data.data.activeSession?.id).toBe('ws-123')
+      expect(data.data.sessionsForDate?.length).toBe(1)
+      expect(data.data.weeklyGoal).toBe(27)
     })
 
     it('POST rejects invalid date format with VALIDATION_ERROR', async () => {
