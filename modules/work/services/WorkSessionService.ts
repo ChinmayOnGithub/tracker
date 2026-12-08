@@ -168,6 +168,12 @@ export class WorkSessionService {
       }, tx);
 
       return session;
+    }, {
+      // Starting a session performs a serialized state check plus session/log writes.
+      // The default 5s interactive-transaction timeout is too short under normal
+      // Postgres cold-start or connection-pool contention and can expire mid-write.
+      maxWait: 10_000,
+      timeout: 15_000,
     });
   }
 
