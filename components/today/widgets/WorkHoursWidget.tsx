@@ -214,8 +214,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
           manualHours: primary.loggingMode === 'manual' ? parseFloat((primaryElapsed / 3600).toFixed(2)) : prev.manualHours,
         }))
       }
-    } catch {
-      // Non-fatal: retain current state if background sync fails
+    } catch (error) {
+      // Keep the current state, but make background sync failures visible in diagnostics.
+      console.warn('[WorkHoursWidget] Background refresh failed:', error)
     }
   }, [todayStr, weeklyGoal])
 
