@@ -26,7 +26,8 @@ import { renameVaultItem, toggleVaultFavorite, toggleVaultPin } from '@/app/acti
 import { CalendarRepository } from '@/modules/calendar/repositories/CalendarRepository'
 import type { Prisma, Note, JournalEntry, WeightRecord, CalendarEvent } from '@prisma/client'
 
-// In-memory mock storage for client storage isolation tests
+// In-memory browser storage mock. Keep window event-capable because other
+// suites use it as an EventTarget for cross-module browser events.
 const mockStorage = new Map<string, string>()
 if (typeof window === 'undefined') {
   const localStorageMock = {
@@ -37,7 +38,12 @@ if (typeof window === 'undefined') {
     key: (index: number) => Array.from(mockStorage.keys())[index] ?? null,
     get length() { return mockStorage.size }
   }
-  ;(globalThis as unknown as { window: { localStorage: typeof localStorageMock } }).window = { localStorage: localStorageMock }
+  const windowMock = new EventTarget()
+  Object.defineProperty(windowMock, 'localStorage', {
+    configurable: true,
+    value: localStorageMock
+  })
+  ;(globalThis as unknown as { window: Window }).window = windowMock as unknown as Window
   ;(globalThis as unknown as { localStorage: typeof localStorageMock }).localStorage = localStorageMock
 }
 
