@@ -12,6 +12,7 @@ import {
   resumeWorkSessionAction,
   finishWorkSessionAction,
   logManualWorkSessionAction,
+  updateWorkSessionAction,
   deleteWorkSessionAction,
 } from '@/app/actions/work'
 
@@ -961,6 +962,49 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                 <div className="flex gap-2">
                   <Button
                     onClick={() => {
+                      if (isEditingTimes && formState.sessionState === 'completed' && activeWorkSessionId) {
+                        setValidationError(null)
+                        if (formState.mode === 'manual' && (!Number.isFinite(formState.manualHours) || formState.manualHours < 0.25 || formState.manualHours > 24)) {
+                          setValidationError('Please enter a valid number of hours between 0.25 and 24.')
+                          return
+                        }
+                        if (formState.mode === 'time' && (!formState.inTime || !formState.outTime)) {
+                          setValidationError('Enter both start and end times.')
+                          return
+                        }
+
+                        setIsLoggingWork(true)
+                        setPendingAction('save')
+                        void updateWorkSessionAction(
+                          activeWorkSessionId,
+                          {
+                            mode: formState.status === 'wfh' ? 'wfh' : 'office',
+                            loggingMode: formState.mode === 'manual' ? 'manual' : 'timer',
+                            ...(formState.mode === 'manual'
+                              ? { durationMinutes: Math.round(formState.manualHours * 60) }
+                              : {
+                                  inTime: formState.inTime,
+                                  outTime: formState.outTime,
+                                  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                                }),
+                          },
+                          activeWorkSessionVersion ?? undefined
+                        )
+                          .then(async (res) => {
+                            if (!res.success) throw new Error(res.error || 'Failed to update saved work hours.')
+                            setIsEditingTimes(false)
+                            await refreshFromServer()
+                          })
+                          .catch((err) => {
+                            setValidationError(err instanceof Error ? err.message : 'Failed to update saved work hours.')
+                          })
+                          .finally(() => {
+                            setIsLoggingWork(false)
+                            setPendingAction(null)
+                          })
+                        return
+                      }
+
                       if (formState.mode === 'manual' && !isEditingTimes) {
                         const hours = formState.manualHours
                         if (!Number.isFinite(hours) || hours < 0.25 || hours > 24) {
