@@ -152,3 +152,23 @@ export async function deleteJournalEntry(id: string) {
     return { success: false, error: message }
   }
 }
+
+/**
+ * Search journal entries for the authenticated user only.
+ * JournalService applies the userId and soft-delete filters at the database layer.
+ */
+export async function searchJournalEntries(query: string) {
+  const trimmedQuery = query.trim()
+  if (!trimmedQuery) return { success: true as const, entries: [] }
+
+  try {
+    const user = await requireModuleAccess('journal')
+    const { JournalService } = await import('@/modules/journal/server')
+    const entries = await JournalService.search(user.id, trimmedQuery)
+    return { success: true as const, entries }
+  } catch (error) {
+    console.error('Failed to search journal entries:', error)
+    const message = error instanceof Error ? error.message : 'Journal search failed'
+    return { success: false as const, error: message, entries: [] }
+  }
+}

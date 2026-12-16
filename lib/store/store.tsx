@@ -179,7 +179,7 @@ interface StoreContextType {
   ensureLeaveAllowancesAction: (year: number) => Promise<void>
 
   // Journal Actions
-  upsertJournalAction: (date: string, fields: any) => Promise<void>
+  upsertJournalAction: (date: string, fields: any) => Promise<{ success: boolean; error?: string }>
   deleteJournalAction: (id: string) => Promise<void>
 
   // Weight Actions
@@ -1354,24 +1354,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
 
   // --- JOURNAL ACTIONS ---
   const upsertJournalAction = async (date: string, fields: any) => {
-    invalidateTodayDataCache()
-    const previousJournal = [...state.journalEntries]
+    if (!userId) {
+      return { success: false as const, error: 'Your account is still loading. Please try again.' }
+    }
 
+    invalidateTodayDataCache()
     const existing = state.journalEntries.find(e => {
       const entryDate = typeof e.journalDate === 'string' ? e.journalDate.split('T')[0] : e.journalDate.toISOString().split('T')[0]
-      return entryDate === date
+      return e.userId === userId && entryDate === date
     })
 
-    const finalId = existing ? existing.id : `journal-entry-${Date.now()}`
+    const finalId = existing ? existing.id : `journal-entry-${crypto.randomUUID()}`
+    const optimisticUpdatedAt = new Date().toISOString()
 
     // Optimistic Update
     setState(prev => {
       let updated = [...prev.journalEntries]
       if (existing) {
-        updated = updated.map(e => e.id === existing.id ? { ...e, ...fields, updatedAt: new Date().toISOString() } : e)
+        updated = updated.map(e => e.id === existing.id ? { ...e, ...fields, updatedAt: optimisticUpdatedAt } : e)
       } else {
         updated.push({
           id: finalId,
+          userId,
           journalDate: new Date(`${date}T12:00:00.000Z`).toISOString(),
           content: fields.content !== undefined ? fields.content : '',
           mood: fields.mood || null,
@@ -1381,7 +1385,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
           tomorrowPlan: fields.tomorrowPlan || null,
           metadata: fields.metadata || null,
           createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
+          updatedAt: optimisticUpdatedAt
         })
       }
       const newDrafts = { ...prev.journalDrafts }
@@ -1399,7 +1403,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
 
       const payload: JournalEntry = {
         id: finalId,
-        userId: userId || existing?.userId,
+        userId,
         journalDate: new Date(`${date}T12:00:00.000Z`).toISOString(),
         content: fields.content !== undefined ? fields.content : (existing ? existing.content : ''),
         mood: fields.mood !== undefined ? fields.mood : (existing ? existing.mood : null),
@@ -1409,15 +1413,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
         tomorrowPlan: fields.tomorrowPlan !== undefined ? fields.tomorrowPlan : (existing ? existing.tomorrowPlan : null),
         metadata: fields.metadata !== undefined ? fields.metadata : (existing ? existing.metadata : null),
         createdAt: existing ? (typeof existing.createdAt === 'string' ? existing.createdAt : existing.createdAt.toISOString()) : new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: optimisticUpdatedAt
       }
 
       await journalRepo.save(payload)
-      const allJournals = userId ? await journalRepo.getAllForUser(userId) : await journalRepo.getAll()
-      setState(prev => ({ ...prev, journalEntries: allJournals }))
+      try {
+        const allJournals = await journalRepo.getAllForUser(userId)
+        setState(prev => ({ ...prev, journalEntries: allJournals }))
+      } catch (readError) {
+        // The write and outbox update already committed locally. Keep the
+        // optimistic record visible if a follow-up refresh fails.
+        console.warn('Journal saved locally, but refreshing the list failed:', readError)
+        setState(prev => ({
+          ...prev,
+          journalEntries: [
+            ...prev.journalEntries.filter(entry => entry.id !== finalId),
+            payload,
+          ],
+        }))
+      }
+      return { success: true as const }
     } catch (err) {
       console.error('Upsert journal entry transaction failed, rolling back:', err)
-      setState(prev => ({ ...prev, journalEntries: previousJournal }))
+      setState(prev => {
+        const current = prev.journalEntries.find(entry => entry.id === finalId)
+        // Roll back only this operation's optimistic version. A newer save for
+        // the same date must not be overwritten by an older failed request.
+        if (!current || current.updatedAt !== optimisticUpdatedAt) return prev
+        return {
+          ...prev,
+          journalEntries: existing
+            ? [...prev.journalEntries.filter(entry => entry.id !== existing.id), existing]
+            : prev.journalEntries.filter(entry => entry.id !== finalId),
+        }
+      })
+      return {
+        success: false as const,
+        error: err instanceof Error ? err.message : 'Journal save failed',
+      }
     }
   }
 

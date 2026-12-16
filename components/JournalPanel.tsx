@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useStore } from '@/lib/store/store'
 import { fetchDashboardDataAction } from '@/app/actions/queries'
+import { listJournalEntries, searchJournalEntries } from '@/app/actions/journal'
 
 import {
   Trash2, CheckCircle2, CloudOff, Loader2, PlusCircle, Edit3,
@@ -29,6 +30,23 @@ export interface JournalEntry {
   metadata?: Record<string, unknown> | null
   createdAt: Date | string
   updatedAt: Date | string
+}
+
+function normalizeJournalMetadata(metadata: unknown): Record<string, unknown> | null {
+  if (typeof metadata === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(metadata)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null
+    } catch {
+      return null
+    }
+  }
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+    return metadata as Record<string, unknown>
+  }
+  return null
 }
 
 export interface JournalPanelProps {
@@ -64,21 +82,75 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     setCacheMetadata,
   } = useStore()
 
+  const currentUserId = userId
+  const [additionalEntries, setAdditionalEntries] = useState<JournalEntry[]>([])
+  const [listPage, setListPage] = useState(1)
+  const [hasMoreEntries, setHasMoreEntries] = useState(initialEntries.length >= 30)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const reset = window.setTimeout(() => {
+      setAdditionalEntries([])
+      setListPage(1)
+      setHasMoreEntries(initialEntries.length >= 30)
+      setListError(null)
+    }, 0)
+    return () => window.clearTimeout(reset)
+  }, [currentUserId, initialEntries.length])
+
+  const handleLoadMoreEntries = async () => {
+    if (!currentUserId || isLoadingMore || !hasMoreEntries) return
+    setIsLoadingMore(true)
+    setListError(null)
+    try {
+      const nextPage = listPage + 1
+      const result = await listJournalEntries(nextPage, 30)
+      if (!result.success) {
+        setListError(result.error || 'Could not load older journal entries.')
+        return
+      }
+      setAdditionalEntries(previous => {
+        const merged = new Map(previous.map(entry => [entry.id, entry]))
+        for (const entry of result.entries) {
+          if (entry.userId === currentUserId) merged.set(entry.id, { ...entry, metadata: normalizeJournalMetadata(entry.metadata) })
+        }
+        return Array.from(merged.values())
+      })
+      setListPage(nextPage)
+      setHasMoreEntries(nextPage * (result.limit ?? 30) < result.total)
+    } catch {
+      setListError('Could not load older journal entries. Please try again.')
+    } finally {
+      setIsLoadingMore(false)
+    }
+  }
+
   useEffect(() => {
     if (initialEntries && initialEntries.length > 0) {
       initialize({ journalEntries: initialEntries })
     }
   }, [initialEntries, initialize])
 
-  const currentUserId = userId
-  const rawEntries = state.journalEntries.length > 0 ? state.journalEntries : initialEntries
-  const entries = rawEntries.filter(e => {
-    if (!currentUserId) return true
-    return !e.userId || e.userId === currentUserId
-  })
+  // Merge server-provided history with the local-first cache. A stale cache from
+  // another signed-in account must not hide the current user's initial entries.
+  const rawEntries = Array.from(
+    new Map([...initialEntries, ...state.journalEntries, ...additionalEntries].map(entry => [entry.id, entry])).values()
+  )
+  // Fail closed: never render journal records until the authenticated user is known,
+  // and never accept records without an exact owner match.
+  const entries = currentUserId
+    ? rawEntries.filter(entry => entry.userId === currentUserId)
+    : []
 
   const [activeDate, setActiveDateState] = useState<string>(() => state.activeJournalDate || dateParam || today)
+  const activeDateRef = useRef(activeDate)
+  useEffect(() => {
+    activeDateRef.current = activeDate
+  }, [activeDate])
+
   const setActiveDate = (date: string) => {
+    activeDateRef.current = date
     setActiveDateState(date)
     setActiveJournalDateAction(date)
   }
@@ -146,10 +218,56 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const [search, setSearchState] = useState(state.journalSearchQuery)
   const setSearch = (query: string) => {
     setSearchState(query)
+    setServerSearchEntries(null)
+    setSearchError(null)
+    setIsSearching(Boolean(query.trim()))
     setJournalSearchQueryAction(query)
   }
+
   const [sort, setSort] = useState<'newest' | 'oldest' | 'longest' | 'shortest'>('newest')
-  const [mobileView, setMobileView] = useState<'list' | 'editor'>('editor')
+  // The history list is the mobile landing view. Opening Journal must not
+  // silently select or open the newest entry.
+  const [mobileView, setMobileView] = useState<'list' | 'editor'>(dateParam ? 'editor' : 'list')
+  const [serverSearchEntries, setServerSearchEntries] = useState<JournalEntry[] | null>(null)
+  const [isSearching, setIsSearching] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const query = search.trim()
+    let active = true
+
+    if (!query || !currentUserId) {
+      setIsSearching(false)
+      return
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const result = await searchJournalEntries(query)
+        if (!active) return
+        if (result.success) {
+          // The server action scopes the query by the authenticated session.
+          // Keep the client boundary strict as a second line of defence.
+          setServerSearchEntries(result.entries.filter(entry => entry.userId === currentUserId).map(entry => ({ ...entry, metadata: normalizeJournalMetadata(entry.metadata) })))
+        } else {
+          setServerSearchEntries([])
+          setSearchError(result.error || 'Journal search failed. Please try again.')
+        }
+      } catch {
+        if (active) {
+          setServerSearchEntries([])
+          setSearchError('Journal search failed. Please try again.')
+        }
+      } finally {
+        if (active) setIsSearching(false)
+      }
+    }, 250)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [search, currentUserId])
 
   interface AttachedImage {
     name: string
@@ -159,17 +277,17 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const getMetadataImages = (entry: JournalEntry | null): AttachedImage[] => {
     if (!entry || !entry.metadata) return []
     try {
-      const meta = typeof entry.metadata === 'string' ? JSON.parse(entry.metadata) : entry.metadata
-      if (Array.isArray(meta.images)) {
-        return meta.images.map((item: unknown) => {
+      const meta: unknown = typeof entry.metadata === 'string' ? JSON.parse(entry.metadata) : entry.metadata
+      if (typeof meta !== 'object' || meta === null || !('images' in meta) || !Array.isArray(meta.images)) {
+        return []
+      }
+      return meta.images.map((item: unknown) => {
           if (typeof item === 'string') {
             return { name: `image.png`, data: item }
           }
           const obj = item as { name?: string; data?: string } | null
           return { name: obj?.name || `image.png`, data: obj?.data || '' }
-        })
-      }
-      return []
+      })
     } catch {
       return []
     }
@@ -221,14 +339,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   }, [])
 
   // Save metadata changes
-  const saveMetadata = async (imgs: AttachedImage[]) => {
+  const saveMetadata = async (targetDate: string, imgs: AttachedImage[]) => {
     try {
       setContentStatus('saving')
-      await upsertJournalAction(activeDate, { metadata: { images: imgs } })
-      setContentStatus('saved')
+      const result = await upsertJournalAction(targetDate, { metadata: { images: imgs } })
+      if (!result.success) throw new Error(result.error)
+      if (targetDate === activeDateRef.current) setContentStatus('saved')
     } catch (err) {
       console.error(err)
-      setContentStatus('error')
+      if (targetDate === activeDateRef.current) setContentStatus('error')
     }
   }
 
@@ -257,25 +376,23 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     }
   }
 
-  const activeDateRef = useRef(activeDate)
-  useEffect(() => {
-    activeDateRef.current = activeDate
-  }, [activeDate])
-
-  const pendingSaveRef = useRef<{ date: string; content: string; revision: number } | null>(null)
+  const pendingSavesRef = useRef(new Map<string, { date: string; content: string; revision: number }>())
   const autosaveTimerRef = useRef<Timer | null>(null)
 
   const saveContent = useCallback(async (targetDate: string, v: string, saveRevision: number) => {
-    if (isSavingRef.current) { 
-      pendingSaveRef.current = { date: targetDate, content: v, revision: saveRevision }
-      return 
+    if (isSavingRef.current) {
+      // Keep the newest pending content for each date. A single pending slot can
+      // drop an entry when users switch dates while an earlier save is in flight.
+      pendingSavesRef.current.set(targetDate, { date: targetDate, content: v, revision: saveRevision })
+      return
     }
     isSavingRef.current = true
     if (targetDate === activeDateRef.current) {
       setContentStatus('saving')
     }
     try {
-      await upsertJournalAction(targetDate, { content: v })
+      const result = await upsertJournalAction(targetDate, { content: v })
+      if (!result.success) throw new Error(result.error)
       if (saveRevision >= savedRevisionRef.current) {
         savedRevisionRef.current = saveRevision
       }
@@ -289,10 +406,10 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       }
     } finally {
       isSavingRef.current = false
-      if (pendingSaveRef.current !== null) {
-        const next = pendingSaveRef.current
-        pendingSaveRef.current = null
-        saveContent(next.date, next.content, next.revision)
+      const next = pendingSavesRef.current.values().next().value
+      if (next) {
+        pendingSavesRef.current.delete(next.date)
+        void saveContent(next.date, next.content, next.revision)
       }
     }
   }, [upsertJournalAction])
@@ -347,6 +464,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const uploadImage = async (file: File) => {
+    const targetDate = activeDate
     // Client-side size validation (max 5MB per image)
     if (file.size > 5 * 1024 * 1024) {
       alert('Image exceeds maximum recommended size (5MB). Please choose a smaller image.')
@@ -367,9 +485,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
         const data = await response.json()
         if (data.url) {
           setAttachedImages(prev => {
-            if (prev.some(item => item.data === data.url)) return prev
+            if (activeDateRef.current !== targetDate || prev.some(item => item.data === data.url)) return prev
             const updated = [...prev, { name: file.name, data: data.url }]
-            setTimeout(() => saveMetadata(updated), 0)
+            void saveMetadata(targetDate, updated)
             return updated
           })
           setContentStatus('saved')
@@ -385,9 +503,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     reader.onload = (event) => {
       const base64 = event.target?.result as string
       setAttachedImages(prev => {
-        if (prev.some(item => item.data === base64)) return prev
+        if (activeDateRef.current !== targetDate || prev.some(item => item.data === base64)) return prev
         const updated = [...prev, { name: file.name, data: base64 }]
-        setTimeout(() => saveMetadata(updated), 0)
+        void saveMetadata(targetDate, updated)
         return updated
       })
       setContentStatus('saved')
@@ -398,7 +516,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const deleteImageFromGallery = (src: string) => {
     const updated = attachedImages.filter(img => img.data !== src)
     setAttachedImages(updated)
-    setTimeout(() => saveMetadata(updated), 0)
+    void saveMetadata(activeDate, updated)
   }
 
   const insertExistingImage = (src: string, name?: string) => {
@@ -433,7 +551,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     shortest: 'Shortest',
   }
 
-  const filtered = selectSearchJournal(entries, search)
+  const filteredSource = search.trim()
+    ? Array.from(
+        new Map(
+          [...(serverSearchEntries || []), ...entries].map(entry => [toYMD(entry.journalDate), entry])
+        ).values()
+      )
+    : entries
+  const filtered = selectSearchJournal(filteredSource, search)
+    .filter(entry => !!currentUserId && entry.userId === currentUserId)
     .sort((a, b) => {
       if (sort === 'oldest') return new Date(a.journalDate).getTime() - new Date(b.journalDate).getTime()
       if (sort === 'longest') return wordCount(b.content || '') - wordCount(a.content || '')
@@ -495,13 +621,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
           <div className="flex items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors px-2 py-1 rounded-[var(--radius-sm)] hover:bg-[var(--accent)]/50 cursor-pointer"
-                >
-                  <SortAsc className="w-3 h-3" />
+                <Button variant="ghost" size="sm" icon={<SortAsc className="w-3 h-3" />}>
                   {sortLabels[sort]}
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-40">
                 {(['newest', 'oldest', 'longest', 'shortest'] as const).map(opt => (
@@ -517,8 +639,8 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
             </DropdownMenu>
 
             {search.trim() && (
-              <span className="text-[10px] font-semibold text-[var(--muted-foreground)] ml-auto">
-                {filtered.length} result{filtered.length !== 1 ? 's' : ''}
+              <span className="text-[10px] font-semibold text-[var(--muted-foreground)] ml-auto" role="status" aria-live="polite">
+                {isSearching ? 'Searching…' : searchError || `${filtered.length} result${filtered.length !== 1 ? 's' : ''}`}
               </span>
             )}
           </div>
@@ -535,8 +657,17 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
             return (
               <div
                 key={entry.id}
+                role="button"
+                tabIndex={0}
+                aria-current={isActive ? 'true' : undefined}
                 onClick={() => handleNavigateDate(dateStr)}
-                className={`group relative flex flex-col gap-1.5 px-3 py-3 rounded-[var(--radius-md)] cursor-pointer transition-all duration-150 border-l-4 ${
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    handleNavigateDate(dateStr)
+                  }
+                }}
+                className={`group relative flex flex-col gap-1.5 px-3 py-3 rounded-[var(--radius-md)] cursor-pointer transition-all duration-150 border-l-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                   isActive
                     ? 'bg-[var(--accent)] border-l-[var(--primary)] shadow-xs'
                     : 'border-l-transparent text-[var(--foreground)] hover:bg-[var(--accent)]/40 hover:translate-x-0.5'
@@ -556,14 +687,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
                 <p className="text-xs line-clamp-2 leading-relaxed text-[var(--muted-foreground)]">
                   {preview}
                 </p>
-                <button
-                  onClick={e => { e.stopPropagation(); handleDelete(entry.id, dateStr) }}
-                  className="absolute right-2 bottom-2 sm:opacity-0 sm:group-hover:opacity-100 p-1.5 rounded-[var(--radius-sm)] transition-colors text-[var(--muted-foreground)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                  title="Delete Entry"
-                  aria-label="Delete Entry"
-                >
-                  <Trash2 size={12} />
-                </button>
+                <span className="absolute right-2 bottom-2 sm:opacity-0 sm:group-hover:opacity-100">
+                  <IconButton
+                    icon={<Trash2 size={12} />}
+                    label="Delete entry"
+                    variant="ghost"
+                    size="sm"
+                    onClick={event => { event.stopPropagation(); void handleDelete(entry.id, dateStr) }}
+                  />
+                </span>
               </div>
             )
           })}
@@ -574,6 +706,16 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
                 title={search.trim() ? 'No matches' : 'No entries yet'}
                 description={search.trim() ? `No entries match "${search}"` : 'Write your first journal reflection for today.'}
               />
+            </div>
+          )}
+          {listError && !search.trim() && (
+            <p className="px-3 py-2 text-xs text-[var(--color-danger)]" role="alert">{listError}</p>
+          )}
+          {!search.trim() && hasMoreEntries && (
+            <div className="px-3 py-3">
+              <Button variant="outline" size="sm" className="w-full" onClick={handleLoadMoreEntries} loading={isLoadingMore}>
+                Load older entries
+              </Button>
             </div>
           )}
         </div>
@@ -652,6 +794,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
                   saveJournalDraftAction(activeDate, { content: html })
                 }}
                 onImageUploadRequested={() => fileInputRef.current?.click()}
+                toolbarMode="always"
                 minHeight="100%"
                 className="flex-1 h-full min-h-0"
               />

@@ -15,7 +15,7 @@ import { TableHeader as TiptapTableHeader } from '@tiptap/extension-table-header
 import { TableCell as TiptapTableCell } from '@tiptap/extension-table-cell'
 import {
   Bold, Italic, Underline as UnderlineIcon, List, CheckSquare,
-  Heading1, Heading2, Highlighter, Quote, Code, Undo2, Redo2,
+  Heading1, Heading2, Heading3, Highlighter, Quote, Code, Undo2, Redo2,
   Eraser, Image as ImageIcon, Table as TableIcon, MoreHorizontal, Link as LinkIcon,
   X
 } from 'lucide-react'
@@ -50,6 +50,8 @@ export interface RichTextEditorProps {
   onBlur?: () => void
   onImageUploadRequested?: () => void
   autoFocus?: boolean
+  /** Keep the formatting toolbar visible for focused writing surfaces such as Journal. */
+  toolbarMode?: 'focus' | 'always'
 }
 
 export const RichTextEditor: React.FC<RichTextEditorProps> = ({
@@ -63,6 +65,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   onBlur,
   onImageUploadRequested,
   autoFocus = false,
+  toolbarMode = 'focus',
 }) => {
   const [isFocused, setIsFocused] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
@@ -218,9 +221,11 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       {/* ── Slide-Down Formatting Toolbar on Focus ── */}
       <div
         className={`sticky top-0 z-30 mb-2 transition-all duration-200 ease-out shrink-0 ${
-          isFocused
-            ? 'opacity-100 translate-y-0 pointer-events-auto max-h-24'
-            : 'opacity-0 -translate-y-2 pointer-events-none max-h-0 overflow-hidden'
+          toolbarMode === 'always'
+            ? 'opacity-100 translate-y-0 pointer-events-auto max-h-none overflow-visible'
+            : isFocused
+              ? 'opacity-100 translate-y-0 pointer-events-auto max-h-24'
+              : 'opacity-0 -translate-y-2 pointer-events-none max-h-0 overflow-hidden'
         }`}
       >
         <div className="flex items-center justify-between gap-1 p-1 bg-[var(--color-bg-surface)] border border-[var(--color-border)] rounded-[var(--card-radius)] shadow-[var(--card-shadow)] flex-wrap">
@@ -230,14 +235,14 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().undo().run() }}
-              title="Undo (Ctrl+Z)"
+              title="Undo (Ctrl+Z)" aria-label="Undo"
               icon={<Undo2 size={13} />}
             />
             <Button
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().redo().run() }}
-              title="Redo (Ctrl+Y)"
+              title="Redo (Ctrl+Y)" aria-label="Redo"
               icon={<Redo2 size={13} />}
             />
             <div className="w-px h-3.5 bg-[var(--color-border)] mx-1" />
@@ -245,7 +250,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBold().run() }}
-              title="Bold (Ctrl+B)"
+              title="Bold (Ctrl+B)" aria-label="Bold"
               icon={<Bold size={13} />}
               className={editor?.isActive('bold') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -253,7 +258,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleItalic().run() }}
-              title="Italic (Ctrl+I)"
+              title="Italic (Ctrl+I)" aria-label="Italic"
               icon={<Italic size={13} />}
               className={editor?.isActive('italic') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -261,7 +266,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleUnderline().run() }}
-              title="Underline (Ctrl+U)"
+              title="Underline (Ctrl+U)" aria-label="Underline"
               icon={<UnderlineIcon size={13} />}
               className={editor?.isActive('underline') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -269,7 +274,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHighlight().run() }}
-              title="Highlight"
+              title="Highlight" aria-label="Highlight"
               icon={<Highlighter size={13} />}
               className={editor?.isActive('highlight') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -278,7 +283,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBulletList().run() }}
-              title="Bullet List"
+              title="Bullet List" aria-label="Bullet list"
               icon={<List size={13} />}
               className={editor?.isActive('bulletList') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -286,7 +291,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleTaskList().run() }}
-              title="Checklist"
+              title="Checklist" aria-label="Checklist"
               icon={<CheckSquare size={13} />}
               className={editor?.isActive('taskList') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -294,7 +299,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               variant="ghost"
               size="icon-sm"
               onMouseDown={e => { e.preventDefault(); setLink() }}
-              title="Add Link"
+              title="Add Link" aria-label="Add or edit link"
               icon={<LinkIcon size={13} />}
               className={editor?.isActive('link') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
             />
@@ -303,47 +308,62 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                 variant="ghost"
                 size="icon-sm"
                 onMouseDown={e => { e.preventDefault(); onImageUploadRequested() }}
-                title="Insert Image"
+                title="Insert Image" aria-label="Insert image"
                 icon={<ImageIcon size={13} />}
               />
             )}
           </div>
 
-          {/* Secondary Formatting Dropdown */}
-          <div className="flex items-center gap-1">
-            <DropdownMenu open={showMoreMenu} onOpenChange={setShowMoreMenu}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  title="More formatting"
-                  icon={<MoreHorizontal size={13} />}
-                />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48 text-xs">
-                <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}>
-                  <Heading1 className="w-3.5 h-3.5 mr-2" /> Heading 1
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}>
-                  <Heading2 className="w-3.5 h-3.5 mr-2" /> Heading 2
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleBlockquote().run()}>
-                  <Quote className="w-3.5 h-3.5 mr-2" /> Quote block
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleCodeBlock().run()}>
-                  <Code className="w-3.5 h-3.5 mr-2" /> Code block
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
-                  <TableIcon className="w-3.5 h-3.5 mr-2" /> Insert 3x3 Table
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => editor?.chain().focus().unsetAllMarks().clearNodes().run()} className="text-rose-500">
-                  <Eraser className="w-3.5 h-3.5 mr-2" /> Clear formatting
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          {toolbarMode === 'always' && (
+            <div className="w-full flex flex-wrap items-center gap-0.5 border-t border-[var(--color-border)] pt-1.5 [&_button]:min-h-11 [&_button]:min-w-11">
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 1 }).run() }} title="Heading 1" aria-label="Heading 1" icon={<Heading1 size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 2 }).run() }} title="Heading 2" aria-label="Heading 2" icon={<Heading2 size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 3 }).run() }} title="Heading 3" aria-label="Heading 3" icon={<Heading3 size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBlockquote().run() }} title="Quote block" aria-label="Quote block" icon={<Quote size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleCodeBlock().run() }} title="Code block" aria-label="Code block" icon={<Code size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }} title="Insert table" aria-label="Insert table" icon={<TableIcon size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().unsetAllMarks().clearNodes().run() }} title="Clear formatting" aria-label="Clear formatting" icon={<Eraser size={14} />} />
+            </div>
+          )}
+
+          {toolbarMode !== 'always' && (
+            /* Secondary Formatting Dropdown */
+            <div className="flex items-center gap-1">
+              <DropdownMenu open={showMoreMenu} onOpenChange={setShowMoreMenu}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title="More formatting"
+                    icon={<MoreHorizontal size={13} />}
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48 text-xs">
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}>
+                    <Heading1 className="w-3.5 h-3.5 mr-2" /> Heading 1
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}>
+                    <Heading2 className="w-3.5 h-3.5 mr-2" /> Heading 2
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleBlockquote().run()}>
+                    <Quote className="w-3.5 h-3.5 mr-2" /> Quote block
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleCodeBlock().run()}>
+                    <Code className="w-3.5 h-3.5 mr-2" /> Code block
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
+                    <TableIcon className="w-3.5 h-3.5 mr-2" /> Insert 3x3 Table
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().unsetAllMarks().clearNodes().run()} className="text-rose-500">
+                    <Eraser className="w-3.5 h-3.5 mr-2" /> Clear formatting
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
+
         </div>
       </div>
 
