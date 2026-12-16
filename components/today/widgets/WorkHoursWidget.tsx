@@ -984,7 +984,11 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                             mode: formState.status === 'wfh' ? 'wfh' : 'office',
                             loggingMode: formState.mode === 'manual' ? 'manual' : 'timer',
                             ...(formState.mode === 'manual'
-                              ? { durationMinutes: Math.round(formState.manualHours * 60) }
+                              ? {
+                                  durationMinutes: Math.round(formState.manualHours * 60),
+                                  inTime: null,
+                                  outTime: null,
+                                }
                               : {
                                   inTime: formState.inTime,
                                   outTime: formState.outTime,
