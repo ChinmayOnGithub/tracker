@@ -90,10 +90,13 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const [listError, setListError] = useState<string | null>(null)
 
   useEffect(() => {
-    setAdditionalEntries([])
-    setListPage(1)
-    setHasMoreEntries(initialEntries.length >= 30)
-    setListError(null)
+    const reset = window.setTimeout(() => {
+      setAdditionalEntries([])
+      setListPage(1)
+      setHasMoreEntries(initialEntries.length >= 30)
+      setListError(null)
+    }, 0)
+    return () => window.clearTimeout(reset)
   }, [currentUserId, initialEntries.length])
 
   const handleLoadMoreEntries = async () => {
@@ -215,6 +218,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const [search, setSearchState] = useState(state.journalSearchQuery)
   const setSearch = (query: string) => {
     setSearchState(query)
+    setServerSearchEntries(null)
+    setSearchError(null)
+    setIsSearching(Boolean(query.trim()))
     setJournalSearchQueryAction(query)
   }
 
@@ -230,21 +236,11 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     const query = search.trim()
     let active = true
 
-    if (!query) {
-      setServerSearchEntries(null)
-      setSearchError(null)
+    if (!query || !currentUserId) {
       setIsSearching(false)
       return
     }
 
-    if (!currentUserId) {
-      setServerSearchEntries([])
-      setIsSearching(false)
-      return
-    }
-
-    setIsSearching(true)
-    setSearchError(null)
     const timer = setTimeout(async () => {
       try {
         const result = await searchJournalEntries(query)
