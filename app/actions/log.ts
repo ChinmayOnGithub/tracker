@@ -338,7 +338,10 @@ export async function logWorkPresence(data: {
           include: { activityLog: { select: { activityId: true, userId: true, deletedAt: true } } },
         })
         if (!linkedSession) throw new Error('Work session not found or unauthorized.')
-        if (data.expectedVersion !== undefined && linkedSession.version !== data.expectedVersion) {
+        if (data.expectedVersion === undefined) {
+          throw new WorkSessionConflictError('Refresh the Work Tracker before saving this session. A session revision is required.');
+        }
+        if (linkedSession.version !== data.expectedVersion) {
           throw new WorkSessionConflictError()
         }
         if (linkedSession.activityLog && (
