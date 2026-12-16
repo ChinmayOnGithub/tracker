@@ -412,6 +412,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
         sessionState: stateToSave.status !== 'cleared' ? stateToSave.sessionState : null,
         accumulatedSeconds: computedSeconds,
         currentSegmentStartedAt: stateToSave.currentSegmentStartedAt,
+        workSessionId: activeWorkSessionId,
+        expectedVersion: activeWorkSessionVersion ?? undefined,
       })
 
       if (typeof result === 'object' && result !== null && 'success' in result && result.success === false) {
