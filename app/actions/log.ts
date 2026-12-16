@@ -357,7 +357,6 @@ export async function logWorkPresence(data: {
             date: data.date,
             mode: data.status,
             status: wsStatus,
-            version: { increment: 1 },
             startedAt:
               wsStatus === 'ACTIVE'
                 ? data.currentSegmentStartedAt
@@ -385,6 +384,7 @@ export async function logWorkPresence(data: {
           data: {
             mode: data.status,
             status: wsStatus,
+            version: { increment: 1 },
             startedAt:
               wsStatus === 'ACTIVE'
                 ? data.currentSegmentStartedAt
