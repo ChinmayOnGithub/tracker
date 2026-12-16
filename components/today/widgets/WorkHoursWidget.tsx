@@ -973,6 +973,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                           return
                         }
 
+                        const updatedSeconds = formState.mode === 'manual'
+                          ? Math.round(formState.manualHours * 3600)
+                          : computeDurationSeconds(formState.inTime, formState.outTime)
                         setIsLoggingWork(true)
                         setPendingAction('save')
                         void updateWorkSessionAction(
@@ -990,10 +993,21 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                           },
                           activeWorkSessionVersion ?? undefined
                         )
-                          .then(async (res) => {
+                          .then((res) => {
                             if (!res.success) throw new Error(res.error || 'Failed to update saved work hours.')
+                            setFormState(prev => ({
+                              ...prev,
+                              sessionState: 'completed',
+                              accumulatedSeconds: updatedSeconds,
+                              currentSegmentStartedAt: null,
+                              manualHours: formState.mode === 'manual' ? formState.manualHours : prev.manualHours,
+                            }))
+                            if (res.session) {
+                              setActiveWorkSessionId(res.session.id)
+                              setActiveWorkSessionVersion(res.session.version)
+                            }
                             setIsEditingTimes(false)
-                            await refreshFromServer()
+                            void refreshFromServer()
                           })
                           .catch((err) => {
                             setValidationError(err instanceof Error ? err.message : 'Failed to update saved work hours.')
