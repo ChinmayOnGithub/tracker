@@ -243,7 +243,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const [sort, setSort] = useState<'newest' | 'oldest' | 'longest' | 'shortest'>('newest')
   // The history list is the mobile landing view. Opening Journal must not
   // silently select or open the newest entry.
-  const [mobileView, setMobileView] = useState<'list' | 'editor'>('list')
+  const [mobileView, setMobileView] = useState<'list' | 'editor'>(dateParam ? 'editor' : 'list')
   const [serverSearchEntries, setServerSearchEntries] = useState<JournalEntry[] | null>(null)
   const [isSearching, setIsSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
