@@ -7,6 +7,14 @@ const validTimeZone = (value: string) => {
   try { new Intl.DateTimeFormat('en-US', { timeZone: value }); return true } catch { return false }
 }
 
+const dateInTimeZone = (timeZone: string) => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date())
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
 const startOrManualSchema = z.object({
   id: z.string().uuid().optional(),
   action: z.enum(['start', 'manual']),
@@ -36,7 +44,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const timeZone = searchParams.get('timeZone') || 'UTC'
     if (!validTimeZone(timeZone)) return apiError('VALIDATION_ERROR', 'Invalid IANA timezone', 400)
-    const date = searchParams.get('date') || new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
+    const date = searchParams.get('date') || dateInTimeZone(timeZone)
     const startDate = searchParams.get('startDate')
     const endDate = searchParams.get('endDate')
 
@@ -72,6 +80,9 @@ export async function POST(request: Request) {
     }
 
     const { id, action, date, mode, inTime, timeZone, durationMinutes } = parsed.data
+    if (action === 'start' && inTime && !timeZone) {
+      return apiError('VALIDATION_ERROR', 'timeZone is required for a backdated start time', 400)
+    }
 
     if (action === 'manual') {
       if (durationMinutes === undefined) {
