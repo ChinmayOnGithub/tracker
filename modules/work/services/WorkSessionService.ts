@@ -52,8 +52,8 @@ export interface WorkSessionUpdateInput {
   loggingMode?: 'timer' | 'manual';
   durationMinutes?: number;
   status?: string;
-  inTime?: string;
-  outTime?: string;
+  inTime?: string | null;
+  outTime?: string | null;
   timeZone?: string;
 }
 
@@ -479,7 +479,7 @@ export class WorkSessionService {
         if (updates.loggingMode === 'manual') data.manualMinutes = updates.durationMinutes;
         else if (updates.loggingMode === 'timer') data.manualMinutes = 0;
       }
-      if (updates.inTime !== undefined || updates.outTime !== undefined) {
+      if ((updates.inTime !== undefined && updates.inTime !== null) || (updates.outTime !== undefined && updates.outTime !== null)) {
         if (session.status !== 'COMPLETED') {
           throw new WorkSessionConflictError('Finish the session before editing its in/out times.');
         }
@@ -535,8 +535,8 @@ export class WorkSessionService {
           hours,
           workSessionId: id,
           isWfh: updated.mode === 'wfh',
-          inTime: updates.inTime ?? prevPayload.inTime ?? null,
-          outTime: updates.outTime ?? prevPayload.outTime ?? null,
+          inTime: updates.inTime !== undefined ? updates.inTime : (prevPayload.inTime ?? null),
+          outTime: updates.outTime !== undefined ? updates.outTime : (prevPayload.outTime ?? null),
         },
       }, tx as TransactionalDbClient);
       return updated;
