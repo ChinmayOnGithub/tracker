@@ -587,11 +587,11 @@ export class WorkSessionService {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
-        where: { id, userId, deletedAt: null }
+        where: { id, userId }
       });
-      if (!session) {
-        throw new Error('Work session not found.');
-      }
+      if (!session) throw new Error('Work session not found.');
+      // A retry after a lost DELETE response is successful once the row is already soft-deleted.
+      if (session.deletedAt) return;
       assertExpectedVersion(session, expectedVersion);
 
       await tx.workSession.update({
