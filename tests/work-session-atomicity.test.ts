@@ -208,7 +208,7 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
   })
 
   it('persists the exact client-captured finish timestamp', async () => {
-    const clickedAt = new Date('2026-10-01T18:42:17.000Z')
+    const clickedAt = new Date(Date.now() - 1000)
 
     const res = await WorkSessionService.finishSession(userIdA, sessionId, 1, 'UTC', clickedAt)
 
