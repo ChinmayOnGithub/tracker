@@ -512,23 +512,63 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     }
   }
 
-  // Explicit Finish Day via canonical WorkSessionService (server computes final duration)
+  // Capture the user's click time and stop the visible timer before any network request.
   const handleFinishSession = async () => {
-    if (isLoggingWork) return
+    if (isLoggingWork || formState.sessionState !== 'running' && formState.sessionState !== 'paused') return
+
+    const previousState = formState
+    const finishedAtMs = Date.now()
+    const finishedAtIso = new Date(finishedAtMs).toISOString()
+    const finishedAtDate = new Date(finishedAtMs)
+    const outTime = `${String(finishedAtDate.getHours()).padStart(2, '0')}:${String(finishedAtDate.getMinutes()).padStart(2, '0')}`
+    const finalElapsedSeconds = previousState.sessionState === 'running'
+      ? serverSnapshot.hasLoaded
+        ? serverSnapshot.baseElapsedSeconds + Math.max(0, Math.floor((finishedAtMs - serverSnapshot.receivedAtMs) / 1000))
+        : previousState.currentSegmentStartedAt
+          ? previousState.accumulatedSeconds + Math.max(0, Math.floor((finishedAtMs - new Date(previousState.currentSegmentStartedAt).getTime()) / 1000))
+          : previousState.accumulatedSeconds
+      : currentElapsedSeconds
+
     setValidationError(null)
+    setNowTimestamp(finishedAtMs)
+    setFormState({
+      ...previousState,
+      sessionState: 'completed',
+      accumulatedSeconds: finalElapsedSeconds,
+      currentSegmentStartedAt: null,
+      outTime,
+    })
+    setServerSnapshot(prev => ({ ...prev, baseElapsedSeconds: finalElapsedSeconds, receivedAtMs: finishedAtMs }))
     setIsLoggingWork(true)
     setPendingAction('finish')
+
     try {
       if (activeWorkSessionId) {
-        const res = await finishWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined, Intl.DateTimeFormat().resolvedOptions().timeZone)
+        const res = await finishWorkSessionAction(
+          activeWorkSessionId,
+          activeWorkSessionVersion ?? undefined,
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+          finishedAtIso
+        )
         if (!res.success) {
           throw new Error(res.error || 'Failed to finish work session.')
         }
-        await refreshFromServer()
+        // Refresh totals in the background; never keep the timer running or block the UI on it.
+        void refreshFromServer()
       } else {
-        await handleSaveWorkPresence({ ...formState, sessionState: 'completed', outTime: getLocalTimeStr(), currentSegmentStartedAt: null }, 'finish')
+        const saved = await handleSaveWorkPresence({
+          ...previousState,
+          sessionState: 'completed',
+          accumulatedSeconds: finalElapsedSeconds,
+          outTime,
+          currentSegmentStartedAt: null,
+        }, 'finish')
+        if (saved === false) throw new Error('Failed to finish work session.')
       }
     } catch (err) {
+      // Restore the active state on failure; a failed request must not look completed.
+      setFormState(previousState)
+      void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to finish work session.')
     } finally {
       setIsLoggingWork(false)
