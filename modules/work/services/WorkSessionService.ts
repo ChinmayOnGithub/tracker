@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { ActivityService, type TransactionalDbClient } from '@/lib/services/ActivityService';
-import { createLocalDateTime } from '@/lib/dateUtils';
+import { createLocalDateTime, utcToZonedDateTime } from '@/lib/dateUtils';
 import { getWeekDates } from '@/lib/recurrence';
 import {
   getWorkSessionElapsedSeconds,
@@ -48,19 +48,23 @@ export class WorkSessionService {
     date: string,
     mode: 'office' | 'wfh',
     id?: string,
-    requestedStartTime?: string
+    requestedStartTime?: string,
+    timeZone?: string
   ) {
     const now = new Date();
+    // Work-session dates and times are user wall-clock values. Always convert them
+    // with the browser/device IANA timezone; Vercel commonly runs in UTC.
     const effectiveStart = requestedStartTime
-      ? createLocalDateTime(date, requestedStartTime)
+      ? createLocalDateTime(date, requestedStartTime, timeZone || 'UTC')
       : now;
 
     if (effectiveStart.getTime() > now.getTime()) {
       throw new Error('Work session start time cannot be in the future.');
     }
 
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const inTime = `${pad(effectiveStart.getHours())}:${pad(effectiveStart.getMinutes())}`;
+    const inTime = requestedStartTime
+      ? `${String(Number(requestedStartTime.split(':')[0])).padStart(2, '0')}:${String(Number(requestedStartTime.split(':')[1])).padStart(2, '0')}`
+      : utcToZonedDateTime(now, timeZone || 'UTC').timeStr;
 
     // Atomically acquire per-user advisory lock, verify state, and create session + log (#155, #156)
     return await db.$transaction(async (tx) => {
