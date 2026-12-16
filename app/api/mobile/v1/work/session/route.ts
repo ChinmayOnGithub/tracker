@@ -34,6 +34,7 @@ const patchSchema = z.object({
   outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   expectedVersion: z.number().int().min(1),
   timeZone: z.string().refine(validTimeZone, 'timeZone must be a valid IANA timezone').optional(),
+  finishedAt: z.string().datetime().optional(),
 })
 
 export async function GET(request: Request) {
@@ -140,7 +141,7 @@ export async function PATCH(request: Request) {
       )
     }
 
-    const { id, action, mode, durationMinutes, inTime, outTime, expectedVersion, timeZone } = parsed.data
+    const { id, action, mode, durationMinutes, inTime, outTime, expectedVersion, timeZone, finishedAt } = parsed.data
 
     let session: unknown
     if (action === 'pause') {
@@ -148,7 +149,7 @@ export async function PATCH(request: Request) {
     } else if (action === 'resume') {
       session = await WorkSessionService.resumeSession(user.id, id, expectedVersion)
     } else if (action === 'finish') {
-      session = await WorkSessionService.finishSession(user.id, id, expectedVersion, timeZone || 'UTC')
+      session = await WorkSessionService.finishSession(user.id, id, expectedVersion, timeZone || 'UTC', finishedAt ? new Date(finishedAt) : undefined)
     } else if (action === 'update') {
       session = await WorkSessionService.updateSession(user.id, id, {
         mode,
