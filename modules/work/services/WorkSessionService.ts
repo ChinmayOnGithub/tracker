@@ -84,6 +84,17 @@ export class WorkSessionService {
       // could both pass the state check and commit conflicting transitions.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
+      // Stable client IDs make retries safe even if the original response was lost.
+      if (id) {
+        const priorRequest = await tx.workSession.findFirst({ where: { id, userId, deletedAt: null } });
+        if (priorRequest) {
+          if (priorRequest.date !== date || priorRequest.mode !== mode || priorRequest.loggingMode !== 'timer') {
+            throw new WorkSessionConflictError('This request ID was already used for a different work-session operation.');
+          }
+          return priorRequest;
+        }
+      }
+
       // 2. Re-check if there is already an active or paused session under the lock
       const activeCandidates = await tx.workSession.findMany({
         where: {
@@ -471,6 +482,15 @@ export class WorkSessionService {
     return await db.$transaction(async (tx) => {
       // Manual inserts share the same user-level serialization boundary as timer sessions.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${params.userId}))`;
+      if (params.id) {
+        const priorRequest = await tx.workSession.findFirst({ where: { id: params.id, userId: params.userId, deletedAt: null } });
+        if (priorRequest) {
+          if (priorRequest.date !== params.date || priorRequest.mode !== params.mode || priorRequest.loggingMode !== 'manual' || priorRequest.durationMinutes !== params.durationMinutes) {
+            throw new WorkSessionConflictError('This request ID was already used for a different manual work entry.');
+          }
+          return priorRequest;
+        }
+      }
       const session = await tx.workSession.create({
         data: {
           id: params.id || undefined,
