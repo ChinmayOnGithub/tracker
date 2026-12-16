@@ -124,8 +124,10 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
       // User A does not have advanced_journal capability (Free or lapsed Pro)
       EntitlementService.hasFeature = mock(() => Promise.resolve(false))
 
-      db.journalEntry.findMany = mock(() =>
-        Promise.resolve([
+      let journalFindManyCalls = 0
+      db.journalEntry.findMany = mock(() => {
+        journalFindManyCalls += 1
+        return Promise.resolve([
           {
             id: 'j-1',
             userId: userA,
@@ -142,7 +144,7 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
             deletedAt: null
           } as JournalEntry
         ])
-      ) as unknown as typeof db.journalEntry.findMany
+      }) as unknown as typeof db.journalEntry.findMany
       db.journalEntry.count = mock(() => Promise.resolve(1)) as unknown as typeof db.journalEntry.count
 
       try {
@@ -154,6 +156,7 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
         // Historical read must succeed
         const readResult = await listJournalEntries(1, 10)
         expect(readResult.success).toBe(true)
+        expect(journalFindManyCalls).toBe(1)
         expect(readResult.entries.length).toBe(1)
         expect(readResult.entries[0].content).toBe('Old memory from when I was Pro')
       } finally {
