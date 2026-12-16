@@ -319,14 +319,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   }, [])
 
   // Save metadata changes
-  const saveMetadata = async (imgs: AttachedImage[]) => {
+  const saveMetadata = async (targetDate: string, imgs: AttachedImage[]) => {
     try {
       setContentStatus('saving')
-      await upsertJournalAction(activeDate, { metadata: { images: imgs } })
-      setContentStatus('saved')
+      const result = await upsertJournalAction(targetDate, { metadata: { images: imgs } })
+      if (!result.success) throw new Error(result.error)
+      if (targetDate === activeDateRef.current) setContentStatus('saved')
     } catch (err) {
       console.error(err)
-      setContentStatus('error')
+      if (targetDate === activeDateRef.current) setContentStatus('error')
     }
   }
 
@@ -375,7 +376,8 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       setContentStatus('saving')
     }
     try {
-      await upsertJournalAction(targetDate, { content: v })
+      const result = await upsertJournalAction(targetDate, { content: v })
+      if (!result.success) throw new Error(result.error)
       if (saveRevision >= savedRevisionRef.current) {
         savedRevisionRef.current = saveRevision
       }
@@ -447,6 +449,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const uploadImage = async (file: File) => {
+    const targetDate = activeDate
     // Client-side size validation (max 5MB per image)
     if (file.size > 5 * 1024 * 1024) {
       alert('Image exceeds maximum recommended size (5MB). Please choose a smaller image.')
@@ -467,9 +470,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
         const data = await response.json()
         if (data.url) {
           setAttachedImages(prev => {
-            if (prev.some(item => item.data === data.url)) return prev
+            if (activeDateRef.current !== targetDate || prev.some(item => item.data === data.url)) return prev
             const updated = [...prev, { name: file.name, data: data.url }]
-            setTimeout(() => saveMetadata(updated), 0)
+            void saveMetadata(targetDate, updated)
             return updated
           })
           setContentStatus('saved')
@@ -485,9 +488,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     reader.onload = (event) => {
       const base64 = event.target?.result as string
       setAttachedImages(prev => {
-        if (prev.some(item => item.data === base64)) return prev
+        if (activeDateRef.current !== targetDate || prev.some(item => item.data === base64)) return prev
         const updated = [...prev, { name: file.name, data: base64 }]
-        setTimeout(() => saveMetadata(updated), 0)
+        void saveMetadata(targetDate, updated)
         return updated
       })
       setContentStatus('saved')
@@ -498,7 +501,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const deleteImageFromGallery = (src: string) => {
     const updated = attachedImages.filter(img => img.data !== src)
     setAttachedImages(updated)
-    setTimeout(() => saveMetadata(updated), 0)
+    void saveMetadata(activeDate, updated)
   }
 
   const insertExistingImage = (src: string, name?: string) => {
