@@ -241,6 +241,8 @@ const StoreContext = createContext<StoreContextType | undefined>(undefined)
 export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: string | null }> = ({ children, userId }) => {
   const [state, setState] = useState<StoreState>(defaultState)
   const [isSyncing, setIsSyncing] = useState(false)
+  // Reuse one local ID per user/date even when autosaves overlap before React state commits.
+  const journalEntryIdsByDateRef = useRef(new Map<string, string>())
 
   const setCacheMetadata = useCallback((domain: string, timestamp: number, isValidating = false) => {
     setState(prev => ({
@@ -303,6 +305,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
         requestDeduplicator.clearUser(prevUserIdRef.current)
       }
       setState(defaultState)
+      journalEntryIdsByDateRef.current.clear()
     }
     prevUserIdRef.current = userId
   }, [userId])
@@ -1364,7 +1367,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
       return e.userId === userId && entryDate === date
     })
 
-    const finalId = existing ? existing.id : `journal-entry-${crypto.randomUUID()}`
+    const journalKey = `${userId}:${date}`
+    const finalId = existing?.id || journalEntryIdsByDateRef.current.get(journalKey) || `journal-entry-${crypto.randomUUID()}`
+    journalEntryIdsByDateRef.current.set(journalKey, finalId)
     const optimisticUpdatedAt = new Date().toISOString()
 
     // Optimistic Update
@@ -1373,20 +1378,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
       if (existing) {
         updated = updated.map(e => e.id === existing.id ? { ...e, ...fields, updatedAt: optimisticUpdatedAt } : e)
       } else {
-        updated.push({
+        const pendingIndex = updated.findIndex(entry => entry.id === finalId)
+        const pendingEntry = pendingIndex >= 0 ? updated[pendingIndex] : null
+        const newEntry = {
           id: finalId,
           userId,
           journalDate: new Date(`${date}T12:00:00.000Z`).toISOString(),
-          content: fields.content !== undefined ? fields.content : '',
-          mood: fields.mood || null,
-          gratitude: fields.gratitude || null,
-          reflections: fields.reflections || null,
-          lessonsLearned: fields.lessonsLearned || null,
-          tomorrowPlan: fields.tomorrowPlan || null,
-          metadata: fields.metadata || null,
-          createdAt: new Date().toISOString(),
+          content: fields.content !== undefined ? fields.content : (pendingEntry?.content ?? ''),
+          mood: fields.mood !== undefined ? fields.mood : (pendingEntry?.mood ?? null),
+          gratitude: fields.gratitude !== undefined ? fields.gratitude : (pendingEntry?.gratitude ?? null),
+          reflections: fields.reflections !== undefined ? fields.reflections : (pendingEntry?.reflections ?? null),
+          lessonsLearned: fields.lessonsLearned !== undefined ? fields.lessonsLearned : (pendingEntry?.lessonsLearned ?? null),
+          tomorrowPlan: fields.tomorrowPlan !== undefined ? fields.tomorrowPlan : (pendingEntry?.tomorrowPlan ?? null),
+          metadata: fields.metadata !== undefined ? fields.metadata : (pendingEntry?.metadata ?? null),
+          createdAt: pendingEntry?.createdAt ?? new Date().toISOString(),
           updatedAt: optimisticUpdatedAt
-        })
+        }
+        if (pendingIndex >= 0) updated[pendingIndex] = { ...pendingEntry, ...newEntry }
+        else updated.push(newEntry)
       }
       const newDrafts = { ...prev.journalDrafts }
       delete newDrafts[date]
