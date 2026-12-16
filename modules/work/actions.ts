@@ -30,7 +30,8 @@ export async function createWorkSession(session: Partial<WorkSession>) {
         session.date,
         session.mode,
         session.id,
-        session.inTime
+        session.inTime,
+        session.timeZone
       );
     }
     revalidatePath('/');
