@@ -537,7 +537,11 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   }
 
   const filteredSource = search.trim()
-    ? (serverSearchEntries || [])
+    ? Array.from(
+        new Map(
+          [...(serverSearchEntries || []), ...entries].map(entry => [toYMD(entry.journalDate), entry])
+        ).values()
+      )
     : entries
   const filtered = selectSearchJournal(filteredSource, search)
     .filter(entry => !!currentUserId && entry.userId === currentUserId)
