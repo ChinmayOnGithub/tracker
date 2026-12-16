@@ -133,8 +133,16 @@ export function purgeUserStorage(userId?: string | null): void {
   if (typeof window === 'undefined') return
   try {
     const prefix = userId ? `${USER_KEY_PREFIX}u:${userId}:` : USER_KEY_PREFIX
-    const toRemove: string[] = []
 
+    // Remove known user-scoped preferences directly. This avoids relying only
+    // on Storage.key()/length enumeration, which can be unreliable in shims.
+    if (userId) {
+      for (const key of LEGACY_UNSCOPED_KEYS) {
+        localStorage.removeItem(getScopedKey(userId, key))
+      }
+    }
+
+    const toRemove: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
       if (k && k.startsWith(prefix)) {
