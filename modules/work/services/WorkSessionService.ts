@@ -362,7 +362,7 @@ export class WorkSessionService {
    * Finalizes/stops a work session and logs the final duration.
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async finishSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC') {
+  public static async finishSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC', finishedAt?: Date) {
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -383,7 +383,12 @@ export class WorkSessionService {
       }
       assertExpectedVersion(session, expectedVersion);
 
-      const now = new Date();
+      // Use the timestamp captured by the user's Finish click, not request-arrival time.
+      const now = finishedAt ?? new Date();
+      if (!Number.isFinite(now.getTime())) throw new Error('Invalid finish timestamp.');
+      if (session.startedAt && now.getTime() < new Date(session.startedAt).getTime()) {
+        throw new Error('Finish time cannot be earlier than the session start time.');
+      }
       let totalSeconds = (session.durationSeconds && session.durationSeconds > 0)
         ? session.durationSeconds
         : (session.durationMinutes * 60);
