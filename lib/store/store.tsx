@@ -1378,20 +1378,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
       if (existing) {
         updated = updated.map(e => e.id === existing.id ? { ...e, ...fields, updatedAt: optimisticUpdatedAt } : e)
       } else {
-        updated.push({
+        const pendingIndex = updated.findIndex(entry => entry.id === finalId)
+        const pendingEntry = pendingIndex >= 0 ? updated[pendingIndex] : null
+        const newEntry = {
           id: finalId,
           userId,
           journalDate: new Date(`${date}T12:00:00.000Z`).toISOString(),
-          content: fields.content !== undefined ? fields.content : '',
-          mood: fields.mood || null,
-          gratitude: fields.gratitude || null,
-          reflections: fields.reflections || null,
-          lessonsLearned: fields.lessonsLearned || null,
-          tomorrowPlan: fields.tomorrowPlan || null,
-          metadata: fields.metadata || null,
-          createdAt: new Date().toISOString(),
+          content: fields.content !== undefined ? fields.content : (pendingEntry?.content ?? ''),
+          mood: fields.mood !== undefined ? fields.mood : (pendingEntry?.mood ?? null),
+          gratitude: fields.gratitude !== undefined ? fields.gratitude : (pendingEntry?.gratitude ?? null),
+          reflections: fields.reflections !== undefined ? fields.reflections : (pendingEntry?.reflections ?? null),
+          lessonsLearned: fields.lessonsLearned !== undefined ? fields.lessonsLearned : (pendingEntry?.lessonsLearned ?? null),
+          tomorrowPlan: fields.tomorrowPlan !== undefined ? fields.tomorrowPlan : (pendingEntry?.tomorrowPlan ?? null),
+          metadata: fields.metadata !== undefined ? fields.metadata : (pendingEntry?.metadata ?? null),
+          createdAt: pendingEntry?.createdAt ?? new Date().toISOString(),
           updatedAt: optimisticUpdatedAt
-        })
+        }
+        if (pendingIndex >= 0) updated[pendingIndex] = { ...pendingEntry, ...newEntry }
+        else updated.push(newEntry)
       }
       const newDrafts = { ...prev.journalDrafts }
       delete newDrafts[date]
