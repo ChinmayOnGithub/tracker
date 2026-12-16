@@ -445,6 +445,7 @@ export async function restoreWorkPresence(logId: string) {
     const user = await requireAuth()
 
     const restoredLog = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${user.id}))`;
       const deletedLog = await tx.activityLog.findFirst({
         where: {
           id: logId,
@@ -470,8 +471,6 @@ export async function restoreWorkPresence(logId: string) {
       if (activeRecord) throw new Error('A newer work record already exists for this date. Undo was not applied.')
 
       if (deletedLog.workSessionId) {
-        // Restore participates in the same lock as timer start/delete operations.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${user.id}))`;
         await tx.workSession.updateMany({
           where: { id: deletedLog.workSessionId, userId: user.id, deletedAt: { not: null } },
           data: { deletedAt: null, version: { increment: 1 } },
