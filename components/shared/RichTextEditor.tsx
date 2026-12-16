@@ -230,7 +230,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       >
         <div className="flex items-center justify-between gap-1 p-1 bg-[var(--color-bg-surface)] border border-[var(--color-border)] rounded-[var(--card-radius)] shadow-[var(--card-shadow)] flex-wrap">
           {/* Primary Quick Actions */}
-          <div className="flex items-center gap-0.5 flex-wrap [&_button]:min-h-11 [&_button]:min-w-11">
+          <div className="flex items-center gap-0.5 flex-wrap">
             <Button
               variant="ghost"
               size="icon-sm"
