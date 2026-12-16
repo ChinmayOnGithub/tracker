@@ -145,6 +145,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     receivedAtMs: number
     weeklyOfficeHours: number
     weeklyWfhHours: number
+    weeklyOfficeSeconds: number
+    weeklyWfhSeconds: number
     weeklyGoal: number
     hasLoaded: boolean
   }>({
@@ -152,6 +154,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     receivedAtMs: 0,
     weeklyOfficeHours: 0,
     weeklyWfhHours: 0,
+    weeklyOfficeSeconds: 0,
+    weeklyWfhSeconds: 0,
     weeklyGoal,
     hasLoaded: false,
   })
@@ -193,6 +197,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
         receivedAtMs,
         weeklyOfficeHours: s.weeklyOfficeHours ?? 0,
         weeklyWfhHours: s.weeklyWfhHours ?? 0,
+        weeklyOfficeSeconds: s.weeklyOfficeSeconds ?? Math.round((s.weeklyOfficeHours ?? 0) * 3600),
+        weeklyWfhSeconds: s.weeklyWfhSeconds ?? Math.round((s.weeklyWfhHours ?? 0) * 3600),
         weeklyGoal: typeof s.weeklyGoal === 'number' ? s.weeklyGoal : weeklyGoal,
         hasLoaded: true,
       })
@@ -286,12 +292,13 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
   const effectiveWeeklyGoal = serverSnapshot.hasLoaded ? serverSnapshot.weeklyGoal : weeklyGoal
 
-  const totalOfficeHours = useMemo(() => {
-    if (serverSnapshot.hasLoaded) return serverSnapshot.weeklyOfficeHours
-    return weeklyWorkLogs
+  const totalOfficeSeconds = useMemo(() => {
+    if (serverSnapshot.hasLoaded) return serverSnapshot.weeklyOfficeSeconds
+    return Math.round(weeklyWorkLogs
       .filter(l => l.status === 'done')
-      .reduce((sum, l) => sum + (l.amount ?? 0), 0)
-  }, [serverSnapshot.hasLoaded, serverSnapshot.weeklyOfficeHours, weeklyWorkLogs])
+      .reduce((sum, l) => sum + (l.amount ?? 0), 0) * 3600)
+  }, [serverSnapshot.hasLoaded, serverSnapshot.weeklyOfficeSeconds, weeklyWorkLogs])
+  const totalOfficeHours = totalOfficeSeconds / 3600
 
   const totalWfhHours = useMemo(() => {
     if (serverSnapshot.hasLoaded) return serverSnapshot.weeklyWfhHours
@@ -300,23 +307,21 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       .reduce((sum, l) => sum + (l.amount ?? 0), 0)
   }, [serverSnapshot.hasLoaded, serverSnapshot.weeklyWfhHours, weeklyWorkLogs])
 
-  // Live increment since server snapshot (zero double-counting)
-  const currentOfficeSessionHours = useMemo(() => {
-    if (formState.status !== 'office' || formState.sessionState !== 'running') return 0
-    if (serverSnapshot.hasLoaded) {
-      const deltaSec = Math.max(0, Math.floor((nowTimestamp - serverSnapshot.receivedAtMs) / 1000))
-      return deltaSec / 3600
-    }
-    return calculateLiveOfficeSessionSeconds(
-      formState.sessionState,
-      currentElapsedSeconds,
-      formState.accumulatedSeconds,
-    ) / 3600
-  }, [formState.status, formState.sessionState, currentElapsedSeconds, formState.accumulatedSeconds, nowTimestamp, serverSnapshot])
-
-  const trackedOfficeHours = totalOfficeHours + currentOfficeSessionHours
+  // The server's weekly total already includes the active session as of the snapshot.
+  // Split that snapshot into completed time and the full current session, then let the
+  // current segment advance from its actual (possibly backdated) start time.
+  const hasCurrentOfficeSession = formState.status === 'office' &&
+    (formState.sessionState === 'running' || formState.sessionState === 'paused')
+  const currentOfficeSessionHours = hasCurrentOfficeSession
+    ? Math.max(0, currentElapsedSeconds / 3600)
+    : 0
+  const snapshotCurrentOfficeSessionHours = hasCurrentOfficeSession
+    ? Math.max(0, (serverSnapshot.hasLoaded ? serverSnapshot.baseElapsedSeconds : formState.accumulatedSeconds) / 3600)
+    : 0
+  const completedOfficeHours = Math.max(0, totalOfficeHours - snapshotCurrentOfficeSessionHours)
+  const trackedOfficeHours = completedOfficeHours + currentOfficeSessionHours
   const completedBarWidth = effectiveWeeklyGoal > 0
-    ? Math.min(100, (totalOfficeHours / effectiveWeeklyGoal) * 100)
+    ? Math.min(100, (completedOfficeHours / effectiveWeeklyGoal) * 100)
     : 0
   const currentBarWidth = effectiveWeeklyGoal > 0
     ? Math.min(Math.max(0, 100 - completedBarWidth), (currentOfficeSessionHours / effectiveWeeklyGoal) * 100)
