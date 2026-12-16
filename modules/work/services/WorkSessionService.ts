@@ -589,14 +589,13 @@ export class WorkSessionService {
     startDate?: string | null,
     endDate?: string | null
   ) {
-    const [workHoursSetting, generalSetting] = await Promise.all([
-      db.userSetting.findUnique({
-        where: { userId_module: { userId, module: 'WORK_HOURS' } },
-      }),
-      db.userSetting.findUnique({
-        where: { userId_module: { userId, module: 'GENERAL' } },
-      }),
-    ]);
+    // Both settings share the same user key; fetch them in one indexed query.
+    const settings = await db.userSetting.findMany({
+      where: { userId, module: { in: ['WORK_HOURS', 'GENERAL'] } },
+      select: { module: true, config: true },
+    });
+    const workHoursSetting = settings.find((setting) => setting.module === 'WORK_HOURS');
+    const generalSetting = settings.find((setting) => setting.module === 'GENERAL');
 
     const workHoursCfg = workHoursSetting?.config as { weeklyGoal?: number; startOfWeek?: string } | null;
     const generalCfg = generalSetting?.config as { weekStartDay?: 'monday' | 'sunday' } | null;
@@ -606,7 +605,7 @@ export class WorkSessionService {
 
     const weekDates = getWeekDates(date, weekStartDay);
 
-    const [activeCandidates, rawSessionsForDate, rawWeekSessions, rawRangeSessions] = await Promise.all([
+    const [activeCandidates, rawWeekSessions, rawRangeSessions] = await Promise.all([
       db.workSession.findMany({
         where: {
           userId,
@@ -615,15 +614,6 @@ export class WorkSessionService {
         },
         include: { activityLog: { select: { payload: true } } },
         orderBy: { updatedAt: 'desc' },
-      }),
-      db.workSession.findMany({
-        where: {
-          userId,
-          date,
-          deletedAt: null,
-        },
-        include: { activityLog: { select: { payload: true } } },
-        orderBy: { createdAt: 'asc' },
       }),
       db.workSession.findMany({
         where: {
@@ -658,7 +648,11 @@ export class WorkSessionService {
       normalizedActiveCandidates[0] ||
       null;
 
-    const sessionsForDate = rawSessionsForDate.map((ws) => formatSessionWithServerState(ws, now));
+    // The requested date is part of weekDates, so reuse this result instead of
+    // issuing a second query for the same user's sessions on that date.
+    const sessionsForDate = rawWeekSessions
+      .filter((ws) => ws.date === date)
+      .map((ws) => formatSessionWithServerState(ws, now));
     const sessionForDate =
       sessionsForDate.find((ws) => ws.status === 'ACTIVE') ||
       sessionsForDate.find((ws) => ws.status === 'PAUSED') ||
@@ -694,6 +688,9 @@ export class WorkSessionService {
       weeklyTotalHours,
       weeklyOfficeHours,
       weeklyWfhHours,
+      // Keep exact totals for progress-bar accounting; rounded hour values are display-only.
+      weeklyOfficeSeconds: weeklyOfficeSec,
+      weeklyWfhSeconds: weeklyWfhSec,
       weeklyGoal,
       serverNow: new Date(now).toISOString(),
     };

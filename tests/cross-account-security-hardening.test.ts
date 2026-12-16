@@ -26,7 +26,8 @@ import { renameVaultItem, toggleVaultFavorite, toggleVaultPin } from '@/app/acti
 import { CalendarRepository } from '@/modules/calendar/repositories/CalendarRepository'
 import type { Prisma, Note, JournalEntry, WeightRecord, CalendarEvent } from '@prisma/client'
 
-// In-memory mock storage for client storage isolation tests
+// In-memory browser storage mock. Keep window event-capable because other
+// suites use it as an EventTarget for cross-module browser events.
 const mockStorage = new Map<string, string>()
 if (typeof window === 'undefined') {
   const localStorageMock = {
@@ -37,7 +38,12 @@ if (typeof window === 'undefined') {
     key: (index: number) => Array.from(mockStorage.keys())[index] ?? null,
     get length() { return mockStorage.size }
   }
-  ;(globalThis as unknown as { window: { localStorage: typeof localStorageMock } }).window = { localStorage: localStorageMock }
+  const windowMock = new EventTarget()
+  Object.defineProperty(windowMock, 'localStorage', {
+    configurable: true,
+    value: localStorageMock
+  })
+  ;(globalThis as unknown as { window: Window }).window = windowMock as unknown as Window
   ;(globalThis as unknown as { localStorage: typeof localStorageMock }).localStorage = localStorageMock
 }
 
@@ -46,7 +52,8 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
   const userB = 'user-b-2222-2222-2222'
 
   beforeEach(() => {
-    mockStorage.clear()
+    // Clear the active global localStorage mock shared by test files.
+    localStorage.clear()
   })
 
   // ---------------------------------------------------------------------------
@@ -123,8 +130,10 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
       // User A does not have advanced_journal capability (Free or lapsed Pro)
       EntitlementService.hasFeature = mock(() => Promise.resolve(false))
 
-      db.journalEntry.findMany = mock(() =>
-        Promise.resolve([
+      let journalFindManyCalls = 0
+      db.journalEntry.findMany = mock(() => {
+        journalFindManyCalls += 1
+        return Promise.resolve([
           {
             id: 'j-1',
             userId: userA,
@@ -141,7 +150,7 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
             deletedAt: null
           } as JournalEntry
         ])
-      ) as unknown as typeof db.journalEntry.findMany
+      }) as unknown as typeof db.journalEntry.findMany
       db.journalEntry.count = mock(() => Promise.resolve(1)) as unknown as typeof db.journalEntry.count
 
       try {
@@ -153,6 +162,7 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
         // Historical read must succeed
         const readResult = await listJournalEntries(1, 10)
         expect(readResult.success).toBe(true)
+        expect(journalFindManyCalls).toBe(1)
         expect(readResult.entries.length).toBe(1)
         expect(readResult.entries[0].content).toBe('Old memory from when I was Pro')
       } finally {

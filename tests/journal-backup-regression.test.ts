@@ -1,12 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test'
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
 import { BackupService } from '@/lib/database/local/BackupService'
 import { IndexedDBEngine } from '@/lib/database/local/IndexedDBEngine'
 import { LocalJournalRepository } from '@/modules/journal/repository/LocalJournalRepository'
 
-// Mock server actions to avoid Next.js request context / auth errors in tests
-mock.module('@/app/actions/journal', () => ({
-  listJournalEntries: async () => ({ success: true, entries: [] })
-}))
 
 describe('Journal Backup & Restore Regression Test Suite', () => {
   let localStore: Record<string, Record<string, unknown>[]> = {}

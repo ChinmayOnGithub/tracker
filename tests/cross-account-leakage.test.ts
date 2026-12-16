@@ -48,7 +48,8 @@ describe('Cross-Account Data Leakage Suite (#57)', () => {
   })
 
   beforeEach(() => {
-    mockStorage.clear()
+    // Clear the active global localStorage mock shared by test files.
+    localStorage.clear()
     requestDeduplicator.clear()
     clearDayDtoCache()
   })

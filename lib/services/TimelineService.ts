@@ -9,9 +9,12 @@ export async function fetchRecurrenceLogs(
   templates: { id: string; recurrenceType: string }[],
   adminCheck: boolean = false
 ): Promise<ActivityLog[]> {
+  // Only current templates are relevant to recurrence calculations. Excluding
+  // logs for removed templates avoids scanning unrelated user history.
+  const templateIds = templates.map((template) => template.id)
   const whereClause = adminCheck
-    ? { OR: [{ userId }, { userId: null }], deletedAt: null }
-    : { userId, deletedAt: null }
+    ? { OR: [{ userId }, { userId: null }], deletedAt: null, activityId: { in: templateIds } }
+    : { userId, deletedAt: null, activityId: { in: templateIds } }
 
   // 1. Get the latest log of each template
   const latestLogs = await db.activityLog.findMany({
