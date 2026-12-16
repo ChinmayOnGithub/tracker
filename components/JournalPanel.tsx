@@ -124,7 +124,13 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     : []
 
   const [activeDate, setActiveDateState] = useState<string>(() => state.activeJournalDate || dateParam || today)
+  const activeDateRef = useRef(activeDate)
+  useEffect(() => {
+    activeDateRef.current = activeDate
+  }, [activeDate])
+
   const setActiveDate = (date: string) => {
+    activeDateRef.current = date
     setActiveDateState(date)
     setActiveJournalDateAction(date)
   }
@@ -356,10 +362,6 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       alert('Failed to export journal archive.')
     }
   }
-
-  const activeDateRef = useRef(activeDate)
-  // Keep async uploads and saves tied to the date shown in the current render.
-  activeDateRef.current = activeDate
 
   const pendingSavesRef = useRef(new Map<string, { date: string; content: string; revision: number }>())
   const autosaveTimerRef = useRef<Timer | null>(null)
