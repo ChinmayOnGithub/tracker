@@ -1354,12 +1354,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
 
   // --- JOURNAL ACTIONS ---
   const upsertJournalAction = async (date: string, fields: any) => {
-    invalidateTodayDataCache()
-    const previousJournal = [...state.journalEntries]
+    if (!userId) {
+      return { success: false as const, error: 'Your account is still loading. Please try again.' }
+    }
 
+    invalidateTodayDataCache()
     const existing = state.journalEntries.find(e => {
       const entryDate = typeof e.journalDate === 'string' ? e.journalDate.split('T')[0] : e.journalDate.toISOString().split('T')[0]
-      return entryDate === date
+      return e.userId === userId && entryDate === date
     })
 
     const finalId = existing ? existing.id : `journal-entry-${Date.now()}`
@@ -1399,7 +1401,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
 
       const payload: JournalEntry = {
         id: finalId,
-        userId: userId || existing?.userId,
+        userId,
         journalDate: new Date(`${date}T12:00:00.000Z`).toISOString(),
         content: fields.content !== undefined ? fields.content : (existing ? existing.content : ''),
         mood: fields.mood !== undefined ? fields.mood : (existing ? existing.mood : null),
@@ -1415,9 +1417,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
       await journalRepo.save(payload)
       const allJournals = userId ? await journalRepo.getAllForUser(userId) : await journalRepo.getAll()
       setState(prev => ({ ...prev, journalEntries: allJournals }))
+      return { success: true as const }
     } catch (err) {
       console.error('Upsert journal entry transaction failed, rolling back:', err)
-      setState(prev => ({ ...prev, journalEntries: previousJournal }))
+      setState(prev => ({
+        ...prev,
+        // Roll back only this date's optimistic record. Restoring a captured
+        // whole-array snapshot can erase successful saves for other dates.
+        journalEntries: existing
+          ? [...prev.journalEntries.filter(entry => entry.id !== existing.id), existing]
+          : prev.journalEntries.filter(entry => entry.id !== finalId),
+      }))
+      return {
+        success: false as const,
+        error: err instanceof Error ? err.message : 'Journal save failed',
+      }
     }
   }
 
