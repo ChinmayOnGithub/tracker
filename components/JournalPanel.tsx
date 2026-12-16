@@ -193,6 +193,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     setSearchState(query)
     setJournalSearchQueryAction(query)
   }
+
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'longest' | 'shortest'>('newest')
+  // The history list is the mobile landing view. Opening Journal must not
+  // silently select or open the newest entry.
+  const [mobileView, setMobileView] = useState<'list' | 'editor'>(dateParam ? 'editor' : 'list')
+  const [serverSearchEntries, setServerSearchEntries] = useState<JournalEntry[] | null>(null)
+  const [isSearching, setIsSearching] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+
   useEffect(() => {
     const query = search.trim()
     let active = true
@@ -239,14 +248,6 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       clearTimeout(timer)
     }
   }, [search, currentUserId])
-
-  const [sort, setSort] = useState<'newest' | 'oldest' | 'longest' | 'shortest'>('newest')
-  // The history list is the mobile landing view. Opening Journal must not
-  // silently select or open the newest entry.
-  const [mobileView, setMobileView] = useState<'list' | 'editor'>(dateParam ? 'editor' : 'list')
-  const [serverSearchEntries, setServerSearchEntries] = useState<JournalEntry[] | null>(null)
-  const [isSearching, setIsSearching] = useState(false)
-  const [searchError, setSearchError] = useState<string | null>(null)
 
   interface AttachedImage {
     name: string
