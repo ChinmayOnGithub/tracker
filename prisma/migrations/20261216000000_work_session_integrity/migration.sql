@@ -11,7 +11,6 @@ WITH ranked AS (
     ) AS position
   FROM "WorkSession"
   WHERE "deletedAt" IS NULL
-    AND "loggingMode" = 'timer'
     AND "status" IN ('ACTIVE', 'PAUSED')
 )
 UPDATE "WorkSession" AS session
@@ -45,12 +44,11 @@ FROM ranked
 WHERE ranked."id" = session."id"
   AND ranked.position > 1;
 
--- Database-level invariant: one open timer session per user, even if an
+-- Database-level invariant: one open work session per user, even if an
 -- application path accidentally omits the advisory lock.
-CREATE UNIQUE INDEX "WorkSession_one_open_timer_per_user_key"
+CREATE UNIQUE INDEX "WorkSession_one_open_session_per_user_key"
 ON "WorkSession" ("userId")
 WHERE "deletedAt" IS NULL
-  AND "loggingMode" = 'timer'
   AND "status" IN ('ACTIVE', 'PAUSED');
 
 -- Optimistic concurrency revision shared by web and mobile clients.
