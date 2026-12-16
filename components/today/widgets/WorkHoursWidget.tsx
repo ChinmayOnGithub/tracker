@@ -521,13 +521,18 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     const finishedAtIso = new Date(finishedAtMs).toISOString()
     const finishedAtDate = new Date(finishedAtMs)
     const outTime = `${String(finishedAtDate.getHours()).padStart(2, '0')}:${String(finishedAtDate.getMinutes()).padStart(2, '0')}`
-    const finalElapsedSeconds = previousState.sessionState === 'running'
-      ? serverSnapshot.hasLoaded
-        ? serverSnapshot.baseElapsedSeconds + Math.max(0, Math.floor((finishedAtMs - serverSnapshot.receivedAtMs) / 1000))
-        : previousState.currentSegmentStartedAt
-          ? previousState.accumulatedSeconds + Math.max(0, Math.floor((finishedAtMs - new Date(previousState.currentSegmentStartedAt).getTime()) / 1000))
-          : previousState.accumulatedSeconds
-      : currentElapsedSeconds
+    let finalElapsedSeconds = currentElapsedSeconds
+    if (previousState.sessionState === 'running') {
+      if (serverSnapshot.hasLoaded) {
+        finalElapsedSeconds = serverSnapshot.baseElapsedSeconds
+          + Math.max(0, Math.floor((finishedAtMs - serverSnapshot.receivedAtMs) / 1000))
+      } else if (previousState.currentSegmentStartedAt) {
+        finalElapsedSeconds = previousState.accumulatedSeconds
+          + Math.max(0, Math.floor((finishedAtMs - new Date(previousState.currentSegmentStartedAt).getTime()) / 1000))
+      } else {
+        finalElapsedSeconds = previousState.accumulatedSeconds
+      }
+    }
 
     setValidationError(null)
     setNowTimestamp(finishedAtMs)
