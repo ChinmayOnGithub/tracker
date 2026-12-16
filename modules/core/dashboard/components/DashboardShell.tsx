@@ -59,46 +59,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const router = useRouter()
   const { isPro, entitlements, isLoading: entitlementLoading } = useEntitlements()
 
-  // Module visibility config (Safe hydration check on mount)
-  const [visibleModules, setVisibleModules] = React.useState<Record<string, boolean>>(() => {
-    const defaults = {
-      today: true,
-      calendar: true,
-      activities: true,
-      journal: true,
-      leave: true,
-      weight: true,
-      links: true,
-      documents: true,
-      settings: true,
-    }
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('personal_modules_visibility')
-      if (saved) {
-        try {
-          return { ...defaults, ...JSON.parse(saved) }
-        } catch (e) {
-          console.error(e)
-        }
-      }
-    }
-    return defaults
-  })
-
-  React.useEffect(() => {
-    const handleSettingsUpdate = () => {
-      const updated = localStorage.getItem('personal_modules_visibility')
-      if (updated) {
-        try {
-          setVisibleModules(prev => ({ ...prev, ...JSON.parse(updated) }))
-        } catch (e) {
-          console.error(e)
-        }
-      }
-    }
-    window.addEventListener('personal_settings_changed', handleSettingsUpdate)
-    return () => window.removeEventListener('personal_settings_changed', handleSettingsUpdate)
-  }, [])
 
   const isOwner = user?.username === 'admin' || (user as { isOwner?: boolean })?.isOwner === true || isAuthorizedUserEmail(user?.email || user?.username)
 
@@ -187,10 +147,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     [user, guestPerms, entitlements]
   )
 
-  const navItems = allNavItems.filter(item => {
-    if (!canAccess(item.id)) return false
-    return visibleModules[item.id] !== false
-  })
+  // Keep every registered module discoverable in navigation. Authorization remains
+  // enforced by canAccess here and by the server route guard on direct navigation.
+  const navItems = allNavItems.filter(item => canAccess(item.id))
 
   const bottomNavItems = [
     { id: 'today', label: 'Today', icon: LayoutDashboard },
@@ -198,10 +157,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     { id: 'journal', label: 'Journal', icon: BookOpen },
     { id: 'notes', label: 'Notes', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
-  ].filter(item => {
-    if (!canAccess(item.id)) return false
-    return visibleModules[item.id] !== false
-  })
+  ].filter(item => canAccess(item.id))
 
   const moreNavItems = [
     { id: 'activities', label: 'Activities', icon: CheckSquare },
@@ -210,10 +166,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     { id: 'links', label: 'Link Library', icon: Link2 },
     { id: 'documents', label: 'Secure Vault', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
-  ].filter(item => {
-    if (!canAccess(item.id)) return false
-    return visibleModules[item.id] !== false
-  })
+  ].filter(item => canAccess(item.id))
 
   const currentItem = allNavItems.find(item => item.id === activeTab)
 
