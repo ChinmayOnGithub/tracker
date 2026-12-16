@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useStore } from '@/lib/store/store'
 import { fetchDashboardDataAction } from '@/app/actions/queries'
+import { searchJournalEntries } from '@/app/actions/journal'
 
 import {
   Trash2, CheckCircle2, CloudOff, Loader2, PlusCircle, Edit3,
@@ -18,7 +19,7 @@ import { toYMD, todayYMD, fmtDateFull, fmtDateMed } from '@/lib/dateUtils'
 
 export interface JournalEntry {
   id: string
-  userId?: string
+  userId: string
   journalDate: Date | string
   content: string
   mood: string | null
@@ -72,10 +73,11 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
 
   const currentUserId = userId
   const rawEntries = state.journalEntries.length > 0 ? state.journalEntries : initialEntries
-  const entries = rawEntries.filter(e => {
-    if (!currentUserId) return true
-    return !e.userId || e.userId === currentUserId
-  })
+  // Fail closed: never render journal records until the authenticated user is known,
+  // and never accept records without an exact owner match.
+  const entries = currentUserId
+    ? rawEntries.filter(e => e.userId === currentUserId)
+    : []
 
   const [activeDate, setActiveDateState] = useState<string>(() => state.activeJournalDate || dateParam || today)
   const setActiveDate = (date: string) => {
@@ -148,8 +150,60 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     setSearchState(query)
     setJournalSearchQueryAction(query)
   }
+  useEffect(() => {
+    const query = search.trim()
+    let active = true
+
+    if (!query) {
+      setServerSearchEntries(null)
+      setSearchError(null)
+      setIsSearching(false)
+      return
+    }
+
+    if (!currentUserId) {
+      setServerSearchEntries([])
+      setIsSearching(false)
+      return
+    }
+
+    setIsSearching(true)
+    setSearchError(null)
+    const timer = setTimeout(async () => {
+      try {
+        const result = await searchJournalEntries(query)
+        if (!active) return
+        if (result.success) {
+          // The server action scopes the query by the authenticated session.
+          // Keep the client boundary strict as a second line of defence.
+          setServerSearchEntries(result.entries.filter(entry => entry.userId === currentUserId))
+        } else {
+          setServerSearchEntries([])
+          setSearchError(result.error || 'Journal search failed. Please try again.')
+        }
+      } catch {
+        if (active) {
+          setServerSearchEntries([])
+          setSearchError('Journal search failed. Please try again.')
+        }
+      } finally {
+        if (active) setIsSearching(false)
+      }
+    }, 250)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [search, currentUserId])
+
   const [sort, setSort] = useState<'newest' | 'oldest' | 'longest' | 'shortest'>('newest')
-  const [mobileView, setMobileView] = useState<'list' | 'editor'>('editor')
+  // The history list is the mobile landing view. Opening Journal must not
+  // silently select or open the newest entry.
+  const [mobileView, setMobileView] = useState<'list' | 'editor'>('list')
+  const [serverSearchEntries, setServerSearchEntries] = useState<JournalEntry[] | null>(null)
+  const [isSearching, setIsSearching] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   interface AttachedImage {
     name: string
@@ -433,7 +487,11 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     shortest: 'Shortest',
   }
 
-  const filtered = selectSearchJournal(entries, search)
+  const filteredSource = search.trim()
+    ? (serverSearchEntries || [])
+    : entries
+  const filtered = selectSearchJournal(filteredSource, search)
+    .filter(entry => !!currentUserId && entry.userId === currentUserId)
     .sort((a, b) => {
       if (sort === 'oldest') return new Date(a.journalDate).getTime() - new Date(b.journalDate).getTime()
       if (sort === 'longest') return wordCount(b.content || '') - wordCount(a.content || '')
@@ -517,8 +575,8 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
             </DropdownMenu>
 
             {search.trim() && (
-              <span className="text-[10px] font-semibold text-[var(--muted-foreground)] ml-auto">
-                {filtered.length} result{filtered.length !== 1 ? 's' : ''}
+              <span className="text-[10px] font-semibold text-[var(--muted-foreground)] ml-auto" role="status" aria-live="polite">
+                {isSearching ? 'Searching…' : searchError || `${filtered.length} result${filtered.length !== 1 ? 's' : ''}`}
               </span>
             )}
           </div>
