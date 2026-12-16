@@ -56,6 +56,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [isMoreOpen, setIsMoreOpen] = useState(false)
+  const [isDesktopMoreOpen, setIsDesktopMoreOpen] = useState(true)
   const router = useRouter()
   const { isPro, entitlements, isLoading: entitlementLoading } = useEntitlements()
 
@@ -210,6 +211,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     !bottomNavItems.some(bottomItem => bottomItem.id === item.id)
   )
 
+  // Desktop More is a discovery area, not a replacement for the existing sidebar.
+  // Keep Journal and Notes discoverable here even when they are also pinned in navigation.
+  const desktopMoreNavItems = allNavItems.filter(item =>
+    !['today', 'calendar', 'settings'].includes(item.id) &&
+    canAccess(item.id) &&
+    (['journal', 'notes'].includes(item.id) || !navItems.some(navItem => navItem.id === item.id))
+  )
+
   const currentItem = allNavItems.find(item => item.id === activeTab)
 
   return (
@@ -274,6 +283,43 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               </button>
             )
           })}
+
+          {desktopMoreNavItems.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-[var(--color-border)]">
+              <button
+                type="button"
+                onClick={() => setIsDesktopMoreOpen(open => !open)}
+                aria-expanded={isDesktopMoreOpen}
+                className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] rounded-[var(--radius-md)] hover:bg-[var(--color-accent)]/50 transition-colors"
+              >
+                <span>More</span>
+                <span className="text-[10px]">{isDesktopMoreOpen ? '−' : '+'}</span>
+              </button>
+              {isDesktopMoreOpen && (
+                <div className="mt-1 space-y-1">
+                  {desktopMoreNavItems.map(item => {
+                    const IconComponent = item.icon
+                    const isActive = activeTab === item.id
+                    return (
+                      <button
+                        key={`more-${item.id}`}
+                        type="button"
+                        onClick={() => onTabChange(item.id)}
+                        onMouseEnter={() => router.prefetch(`/${item.id}`)}
+                        className={`w-full flex items-center gap-3 px-3 py-1.75 text-xs font-medium rounded-[var(--radius-md)] transition-colors ${isActive
+                          ? 'bg-[var(--accent)] text-[var(--foreground)] border border-[var(--border)] font-semibold'
+                          : 'text-[var(--muted-foreground)] hover:bg-[var(--accent)]/50 hover:text-[var(--foreground)] border border-transparent'
+                        }`}
+                      >
+                        <IconComponent className="w-3.75 h-3.75" />
+                        <span>{item.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </nav>
 
         {/* User Info & Footer Settings */}
