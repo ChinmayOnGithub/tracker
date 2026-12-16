@@ -65,6 +65,13 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     setCacheMetadata,
   } = useStore()
 
+  const currentUserId = userId
+  const [additionalEntries, setAdditionalEntries] = useState<JournalEntry[]>([])
+  const [listPage, setListPage] = useState(1)
+  const [hasMoreEntries, setHasMoreEntries] = useState(initialEntries.length >= 30)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+
   useEffect(() => {
     setAdditionalEntries([])
     setListPage(1)
@@ -104,13 +111,6 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       initialize({ journalEntries: initialEntries })
     }
   }, [initialEntries, initialize])
-
-  const currentUserId = userId
-  const [additionalEntries, setAdditionalEntries] = useState<JournalEntry[]>([])
-  const [listPage, setListPage] = useState(1)
-  const [hasMoreEntries, setHasMoreEntries] = useState(initialEntries.length >= 30)
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const [listError, setListError] = useState<string | null>(null)
 
   const baseEntries = state.journalEntries.length > 0 ? state.journalEntries : initialEntries
   const rawEntries = Array.from(
@@ -681,7 +681,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
           )}
           {!search.trim() && hasMoreEntries && (
             <div className="px-3 py-3">
-              <Button variant="outline" size="sm" block onClick={handleLoadMoreEntries} loading={isLoadingMore}>
+              <Button variant="outline" size="sm" className="w-full" onClick={handleLoadMoreEntries} loading={isLoadingMore}>
                 Load older entries
               </Button>
             </div>
