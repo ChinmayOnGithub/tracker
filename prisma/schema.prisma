@@ -579,6 +579,9 @@ model WorkSession {
 
   activityLog     ActivityLog?
 
+  // Monotonic revision for cross-client optimistic concurrency checks.
+  version          Int          @default(1)
+
   @@index([userId])
   @@index([date])
 }
