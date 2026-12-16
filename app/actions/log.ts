@@ -298,6 +298,8 @@ export async function logWorkPresence(data: {
     }
 
     const result = await db.$transaction(async (tx) => {
+      // Serialize legacy dashboard writes with every canonical web/mobile session action.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${user.id}))`;
       await acquireWorkTrackerLock(tx, user.id, data.templateId, data.date)
 
       const logDate = new Date(data.date + 'T12:00:00.000Z')
@@ -309,7 +311,7 @@ export async function logWorkPresence(data: {
         if (existing) await ActivityService.deleteLog(user.id, existing.id, tx)
         await tx.workSession.updateMany({
           where: { userId: user.id, date: data.date, deletedAt: null },
-          data: { deletedAt: new Date() },
+          data: { deletedAt: new Date(), version: { increment: 1 } },
         })
         return null
       }
@@ -350,6 +352,7 @@ export async function logWorkPresence(data: {
             date: data.date,
             mode: data.status,
             status: wsStatus,
+            version: { increment: 1 },
             startedAt:
               wsStatus === 'ACTIVE'
                 ? data.currentSegmentStartedAt
@@ -467,9 +470,11 @@ export async function restoreWorkPresence(logId: string) {
       if (activeRecord) throw new Error('A newer work record already exists for this date. Undo was not applied.')
 
       if (deletedLog.workSessionId) {
+        // Restore participates in the same lock as timer start/delete operations.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${user.id}))`;
         await tx.workSession.updateMany({
           where: { id: deletedLog.workSessionId, userId: user.id, deletedAt: { not: null } },
-          data: { deletedAt: null },
+          data: { deletedAt: null, version: { increment: 1 } },
         })
       }
 
