@@ -108,8 +108,8 @@ export async function updateWorkSessionAction(
     mode?: 'office' | 'wfh'
     loggingMode?: 'timer' | 'manual'
     durationMinutes?: number
-    inTime?: string
-    outTime?: string
+    inTime?: string | null
+    outTime?: string | null
     timeZone?: string
   },
   expectedVersion?: number
