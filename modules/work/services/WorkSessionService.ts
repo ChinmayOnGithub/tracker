@@ -219,7 +219,6 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
-      assertExpectedVersion(session, expectedVersion);
 
       const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE');
 
@@ -227,6 +226,7 @@ export class WorkSessionService {
       if (currentStatus === 'PAUSED') {
         return session;
       }
+      assertExpectedVersion(session, expectedVersion);
       if (currentStatus === 'COMPLETED') {
         throw new Error('Cannot pause a completed work session.');
       }
@@ -297,7 +297,6 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
-      assertExpectedVersion(session, expectedVersion);
 
       const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE');
 
@@ -305,6 +304,7 @@ export class WorkSessionService {
       if (currentStatus === 'ACTIVE' && session.endedAt === null) {
         return session;
       }
+      assertExpectedVersion(session, expectedVersion);
       if (currentStatus === 'COMPLETED') {
         throw new Error('Cannot resume a completed work session.');
       }
@@ -368,7 +368,6 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
-      assertExpectedVersion(session, expectedVersion);
 
       const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE');
 
@@ -376,6 +375,7 @@ export class WorkSessionService {
       if (currentStatus === 'COMPLETED') {
         return session;
       }
+      assertExpectedVersion(session, expectedVersion);
 
       const now = new Date();
       let totalSeconds = (session.durationSeconds && session.durationSeconds > 0)
