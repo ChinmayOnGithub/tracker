@@ -41,6 +41,21 @@ describe('Issue #35: Backdated Work-Session Start Time & Timer Anchor', () => {
       expect(() => createLocalDateTime('2026-09-16', '09:65')).toThrow(/Invalid minutes/)
     })
 
+    it('converts local wall-clock time using the supplied IANA timezone, not the server timezone', () => {
+      const dt = createLocalDateTime('2026-12-16', '12:06', 'Asia/Kolkata')
+      // 12:06 IST is 06:36 UTC. On a UTC-hosted server, treating 12:06 as
+      // server-local would incorrectly place the requested time 5h30m later.
+      expect(dt.toISOString()).toBe('2026-12-16T06:36:00.000Z')
+    })
+
+    it('converts a local future boundary using the same timezone as the current instant', () => {
+      const beforeCutoff = createLocalDateTime('2026-12-16', '12:06', 'Asia/Kolkata')
+      const afterCutoff = createLocalDateTime('2026-12-16', '14:00', 'Asia/Kolkata')
+      const now = createLocalDateTime('2026-12-16', '13:30', 'Asia/Kolkata')
+      expect(beforeCutoff.getTime()).toBeLessThanOrEqual(now.getTime())
+      expect(afterCutoff.getTime()).toBeGreaterThan(now.getTime())
+    })
+
     it('parses full ISO string if passed as timeStr', () => {
       const iso = '2026-09-16T09:00:00.000Z'
       const dt = createLocalDateTime('2026-09-16', iso)
