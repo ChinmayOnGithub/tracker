@@ -8,6 +8,7 @@ const startOrManualSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
   mode: z.enum(['office', 'wfh']).default('office'),
   inTime: z.string().optional(),
+  timeZone: z.string().optional(),
   durationMinutes: z.number().int().min(1).optional(),
 })
 
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const { action, date, mode, inTime, durationMinutes } = parsed.data
+    const { action, date, mode, inTime, timeZone, durationMinutes } = parsed.data
 
     if (action === 'manual') {
       if (durationMinutes === undefined) {
@@ -81,7 +82,8 @@ export async function POST(request: Request) {
       date,
       mode,
       undefined,
-      inTime
+      inTime,
+      timeZone
     )
     return apiSuccess({ session })
   } catch (error) {
