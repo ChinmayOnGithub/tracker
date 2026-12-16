@@ -30,6 +30,8 @@ const patchSchema = z.object({
   action: z.enum(['pause', 'resume', 'finish', 'update']),
   mode: z.enum(['office', 'wfh']).optional(),
   durationMinutes: z.number().int().min(0).optional(),
+  inTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   expectedVersion: z.number().int().min(1).optional(),
   timeZone: z.string().refine(validTimeZone, 'timeZone must be a valid IANA timezone').optional(),
 })
@@ -138,7 +140,7 @@ export async function PATCH(request: Request) {
       )
     }
 
-    const { id, action, mode, durationMinutes, expectedVersion, timeZone } = parsed.data
+    const { id, action, mode, durationMinutes, inTime, outTime, expectedVersion, timeZone } = parsed.data
 
     let session: unknown
     if (action === 'pause') {
@@ -151,6 +153,9 @@ export async function PATCH(request: Request) {
       session = await WorkSessionService.updateSession(user.id, id, {
         mode,
         durationMinutes,
+        inTime,
+        outTime,
+        timeZone,
       }, expectedVersion)
     }
 
