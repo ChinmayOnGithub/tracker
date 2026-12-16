@@ -27,13 +27,22 @@ export interface JournalEntry {
   reflections: string | null
   lessonsLearned: string | null
   tomorrowPlan: string | null
-  metadata?: Record<string, unknown> | string | null
+  metadata?: Record<string, unknown> | null
   createdAt: Date | string
   updatedAt: Date | string
 }
 
-function normalizeJournalMetadata(metadata: unknown): Record<string, unknown> | string | null {
-  if (typeof metadata === 'string') return metadata
+function normalizeJournalMetadata(metadata: unknown): Record<string, unknown> | null {
+  if (typeof metadata === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(metadata)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null
+    } catch {
+      return null
+    }
+  }
   if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
     return metadata as Record<string, unknown>
   }
