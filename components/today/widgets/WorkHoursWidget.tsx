@@ -539,11 +539,11 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       outTime,
     })
     setServerSnapshot(prev => ({ ...prev, baseElapsedSeconds: finalElapsedSeconds, receivedAtMs: finishedAtMs }))
-    setIsLoggingWork(true)
-    setPendingAction('finish')
 
     try {
       if (activeWorkSessionId) {
+        setIsLoggingWork(true)
+        setPendingAction('finish')
         const res = await finishWorkSessionAction(
           activeWorkSessionId,
           activeWorkSessionVersion ?? undefined,
