@@ -16,7 +16,7 @@ const dateInTimeZone = (timeZone: string) => {
 }
 
 const startOrManualSchema = z.object({
-  id: z.string().uuid().optional(),
+  id: z.string().uuid(),
   action: z.enum(['start', 'manual']),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
   mode: z.enum(['office', 'wfh']).default('office'),
@@ -32,7 +32,7 @@ const patchSchema = z.object({
   durationMinutes: z.number().int().min(0).optional(),
   inTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
-  expectedVersion: z.number().int().min(1).optional(),
+  expectedVersion: z.number().int().min(1),
   timeZone: z.string().refine(validTimeZone, 'timeZone must be a valid IANA timezone').optional(),
 })
 
@@ -179,7 +179,7 @@ export async function DELETE(request: Request) {
     const id = searchParams.get('id')
     const expectedVersionValue = searchParams.get('expectedVersion')
     const expectedVersion = expectedVersionValue ? Number(expectedVersionValue) : undefined
-    if (expectedVersionValue && (!Number.isInteger(expectedVersion) || expectedVersion! < 1)) {
+    if (!expectedVersionValue || !Number.isInteger(expectedVersion) || expectedVersion! < 1) {
       return apiError('VALIDATION_ERROR', 'expectedVersion must be a positive integer', 400)
     }
     if (!id) {
