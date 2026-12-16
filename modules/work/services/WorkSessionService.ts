@@ -469,7 +469,10 @@ export class WorkSessionService {
 
       const data: { mode?: string; loggingMode?: string; manualMinutes?: number; durationMinutes?: number; durationSeconds?: number; startedAt?: Date | null; endedAt?: Date | null } = {};
       if (updates.mode !== undefined) data.mode = updates.mode;
-      if (updates.loggingMode !== undefined) data.loggingMode = updates.loggingMode;
+      if (updates.loggingMode !== undefined) {
+        data.loggingMode = updates.loggingMode;
+        data.manualMinutes = updates.loggingMode === 'manual' ? (updates.durationMinutes ?? session.manualMinutes) : 0;
+      }
       if (updates.durationMinutes !== undefined) {
         data.durationMinutes = updates.durationMinutes;
         data.durationSeconds = updates.durationMinutes * 60;
