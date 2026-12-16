@@ -149,7 +149,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     hasLoaded: boolean
   }>({
     baseElapsedSeconds: 0,
-    receivedAtMs: Date.now(),
+    receivedAtMs: 0,
     weeklyOfficeHours: 0,
     weeklyWfhHours: 0,
     weeklyGoal,
@@ -220,7 +220,11 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   }, [todayStr, weeklyGoal])
 
   useEffect(() => {
-    void refreshFromServer()
+    // Defer the async refresh so its state updates do not run inside the effect setup.
+    const timeoutId = window.setTimeout(() => {
+      void refreshFromServer()
+    }, 0)
+    return () => window.clearTimeout(timeoutId)
   }, [refreshFromServer])
 
   // Synchronize when tab returns to focus/visibility
@@ -238,7 +242,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     }
   }, [refreshFromServer])
 
-  // Timer ticking for live display + 5s authoritative server sync when RUNNING
+  // Keep the display smooth locally; refresh authoritative server state every 30 seconds.
   useEffect(() => {
     let interval: Timer | null = null
     let syncInterval: Timer | null = null
@@ -248,7 +252,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       }, 1000)
       syncInterval = setInterval(() => {
         void refreshFromServer()
-      }, 5000)
+      }, 30_000)
     }
     return () => {
       if (interval) clearInterval(interval)
