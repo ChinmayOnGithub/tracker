@@ -159,14 +159,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     { id: 'settings', label: 'Settings', icon: Settings },
   ].filter(item => canAccess(item.id))
 
-  const moreNavItems = [
-    { id: 'activities', label: 'Activities', icon: CheckSquare },
-    { id: 'leave', label: 'Time Off', icon: CalendarX },
-    { id: 'weight', label: 'Weight', icon: Scale },
-    { id: 'links', label: 'Link Library', icon: Link2 },
-    { id: 'documents', label: 'Secure Vault', icon: FileText },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ].filter(item => canAccess(item.id))
+  // Put every remaining module in the mobile More sheet. The fixed bottom bar
+  // only has room for Today, Calendar, Search, Settings and More.
+  const moreNavItems = allNavItems.filter(item =>
+    !['today', 'calendar', 'settings'].includes(item.id) && canAccess(item.id)
+  )
 
   const currentItem = allNavItems.find(item => item.id === activeTab)
 
