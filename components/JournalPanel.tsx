@@ -98,7 +98,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
         return Array.from(merged.values())
       })
       setListPage(nextPage)
-      setHasMoreEntries(nextPage * result.limit < result.total)
+      setHasMoreEntries(nextPage * (result.limit ?? 30) < result.total)
     } catch {
       setListError('Could not load older journal entries. Please try again.')
     } finally {
