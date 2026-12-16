@@ -19,6 +19,7 @@ export async function startWorkSessionAction(params: {
   date: string
   mode: 'office' | 'wfh'
   inTime?: string
+  timeZone?: string
 }) {
   try {
     const user = await requireAuth()
@@ -27,7 +28,8 @@ export async function startWorkSessionAction(params: {
       params.date,
       params.mode,
       undefined,
-      params.inTime
+      params.inTime,
+      params.timeZone
     )
     revalidatePath('/')
     return { success: true as const, session }
