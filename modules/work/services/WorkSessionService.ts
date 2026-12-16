@@ -688,6 +688,9 @@ export class WorkSessionService {
       weeklyTotalHours,
       weeklyOfficeHours,
       weeklyWfhHours,
+      // Keep exact totals for progress-bar accounting; rounded hour values are display-only.
+      weeklyOfficeSeconds: weeklyOfficeSec,
+      weeklyWfhSeconds: weeklyWfhSec,
       weeklyGoal,
       serverNow: new Date(now).toISOString(),
     };
