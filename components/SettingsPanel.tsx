@@ -172,28 +172,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ initialUserProfile
     return defaults
   })
 
-  // Module Visibility States
-  const [modulesVisibility, setModulesVisibility] = useState<Record<string, boolean>>(() => {
-    const defaults = {
-      today: true,
-      calendar: true,
-      activities: true,
-      journal: true,
-      leave: true,
-      weight: true,
-      links: true,
-      documents: true,
-    }
-    if (typeof window !== 'undefined') {
-      const saved = getUserStorageItem(currentUserId, 'personal_modules_visibility')
-      if (saved) {
-        try {
-          return { ...defaults, ...JSON.parse(saved) }
-        } catch (e) { console.error(e) }
-      }
-    }
-    return defaults
-  })
 
   // 5. Notifications States
   const [soundEnabled, setSoundEnabled] = useState(() => {
@@ -452,12 +430,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ initialUserProfile
     })
   }, [recordLocalRevision, widgetsVisibility])
 
-  const saveModuleVisibility = (moduleKey: string, visible: boolean) => {
-    const updated = { ...modulesVisibility, [moduleKey]: visible }
-    setModulesVisibility(updated)
-    setUserStorageItem(currentUserId, 'personal_modules_visibility', JSON.stringify(updated))
-    window.dispatchEvent(new Event('personal_settings_changed'))
-  }
 
   // Action Handlers
   const handleConnect = () => {
@@ -1165,47 +1137,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ initialUserProfile
                 </CardBody>
               </Card>
 
-              {/* Module Visibility */}
-              <Card>
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4.5 h-4.5 text-[var(--color-primary)]" />
-                    <span className="text-xs font-black text-[var(--color-text-main)] uppercase tracking-wider">Module Navigation Visibility</span>
-                  </div>
-                </CardHeader>
-                <CardBody className="space-y-3.5">
-                  <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed mb-1">
-                    Toggle system-wide modules. Disabling a module removes it instantly from the main navigation sidebar.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {([
-                      { key: 'today', label: "Today Overview Dashboard" },
-                      { key: 'calendar', label: "Unified Calendar Planner" },
-                      { key: 'activities', label: "Activities & Habits Manager" },
-                      { key: 'journal', label: "Personal Diary & Journaling" },
-                      { key: 'notes', label: "Quick Notes & Thought Pad" },
-                      { key: 'leave', label: "Leave Requests & Time Off" },
-                      { key: 'weight', label: "Weight Metrics Panel" },
-                      { key: 'links', label: "Personal Bookmark Link Library" },
-                      { key: 'documents', label: "Secure File Vault Workspace" },
-                    ] as const).map(mod => (
-                      <div key={mod.key} className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-zinc-900/30 border border-slate-100 dark:border-zinc-850 rounded-xl">
-                        <span className="text-xs font-semibold text-[var(--color-text-main)]">{mod.label}</span>
-                        <button
-                          onClick={() => saveModuleVisibility(mod.key, modulesVisibility[mod.key] === false)}
-                          className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-200 cursor-pointer ${
-                            modulesVisibility[mod.key] !== false ? 'bg-[var(--color-primary)]' : 'bg-slate-200 dark:bg-zinc-800'
-                          }`}
-                        >
-                          <div className={`w-4 h-4 rounded-full bg-white transition-transform duration-200 ${
-                            modulesVisibility[mod.key] !== false ? 'translate-x-4' : 'translate-x-0'
-                          }`} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </CardBody>
-              </Card>
+
             </div>
           )}
 
