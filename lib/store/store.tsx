@@ -241,6 +241,8 @@ const StoreContext = createContext<StoreContextType | undefined>(undefined)
 export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: string | null }> = ({ children, userId }) => {
   const [state, setState] = useState<StoreState>(defaultState)
   const [isSyncing, setIsSyncing] = useState(false)
+  // Reuse one local ID per user/date even when autosaves overlap before React state commits.
+  const journalEntryIdsByDateRef = useRef(new Map<string, string>())
 
   const setCacheMetadata = useCallback((domain: string, timestamp: number, isValidating = false) => {
     setState(prev => ({
@@ -303,6 +305,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
         requestDeduplicator.clearUser(prevUserIdRef.current)
       }
       setState(defaultState)
+      journalEntryIdsByDateRef.current.clear()
     }
     prevUserIdRef.current = userId
   }, [userId])
@@ -1364,7 +1367,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
       return e.userId === userId && entryDate === date
     })
 
-    const finalId = existing ? existing.id : `journal-entry-${crypto.randomUUID()}`
+    const journalKey = `${userId}:${date}`
+    const finalId = existing?.id || journalEntryIdsByDateRef.current.get(journalKey) || `journal-entry-${crypto.randomUUID()}`
+    journalEntryIdsByDateRef.current.set(journalKey, finalId)
     const optimisticUpdatedAt = new Date().toISOString()
 
     // Optimistic Update
