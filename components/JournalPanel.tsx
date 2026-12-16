@@ -139,9 +139,20 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   )
   // Fail closed: never render journal records until the authenticated user is known,
   // and never accept records without an exact owner match.
-  const entries = currentUserId
+  const ownedEntries = currentUserId
     ? rawEntries.filter(entry => entry.userId === currentUserId)
     : []
+  // A rapid pair of autosaves can leave legacy local rows with different IDs
+  // for the same date. Show one canonical row per day, preferring the newest save.
+  const entriesByDate = new Map<string, JournalEntry>()
+  for (const entry of ownedEntries) {
+    const dateKey = toYMD(entry.journalDate)
+    const current = entriesByDate.get(dateKey)
+    if (!current || new Date(entry.updatedAt).getTime() >= new Date(current.updatedAt).getTime()) {
+      entriesByDate.set(dateKey, entry)
+    }
+  }
+  const entries = Array.from(entriesByDate.values())
 
   const [activeDate, setActiveDateState] = useState<string>(() => state.activeJournalDate || dateParam || today)
   const activeDateRef = useRef(activeDate)
