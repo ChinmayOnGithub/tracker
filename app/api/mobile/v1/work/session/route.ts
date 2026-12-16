@@ -83,7 +83,7 @@ export async function POST(request: Request) {
         date,
         mode,
         durationMinutes,
-      }, expectedVersion)
+      })
       return apiSuccess({ session })
     }
 
@@ -99,6 +99,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('[MobileWorkSession POST] Internal error:', error)
     const message = error instanceof Error ? error.message : 'Failed to create work session'
+    if (error instanceof WorkSessionConflictError) return apiError('CONFLICT', message, 409)
     return apiError('INTERNAL_ERROR', message, 500)
   }
 }
@@ -139,7 +140,7 @@ export async function PATCH(request: Request) {
       session = await WorkSessionService.updateSession(user.id, id, {
         mode,
         durationMinutes,
-      })
+      }, expectedVersion)
     }
 
     return apiSuccess({ session })
@@ -174,6 +175,7 @@ export async function DELETE(request: Request) {
   } catch (error) {
     console.error('[MobileWorkSession DELETE] Internal error:', error)
     const message = error instanceof Error ? error.message : 'Failed to delete work session'
+    if (error instanceof WorkSessionConflictError) return apiError('CONFLICT', message, 409)
     return apiError('INTERNAL_ERROR', message, 500)
   }
 }
