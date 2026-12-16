@@ -46,7 +46,8 @@ describe('Step 5 / Issue #72: Cross-Account Security & Data Isolation Hardening'
   const userB = 'user-b-2222-2222-2222'
 
   beforeEach(() => {
-    mockStorage.clear()
+    // Clear the active global localStorage mock shared by test files.
+    localStorage.clear()
   })
 
   // ---------------------------------------------------------------------------
