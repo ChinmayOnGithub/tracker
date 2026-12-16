@@ -30,6 +30,8 @@ function formatSessionWithServerState<
     status: reconciled.status,
     startedAt: reconciled.startedAt,
     elapsedSeconds,
+    inTime: typeof activityPayload?.inTime === 'string' ? activityPayload.inTime : null,
+    outTime: typeof activityPayload?.outTime === 'string' ? activityPayload.outTime : null,
   };
 }
 
@@ -48,6 +50,9 @@ export interface WorkSessionUpdateInput {
   mode?: string;
   durationMinutes?: number;
   status?: string;
+  inTime?: string;
+  outTime?: string;
+  timeZone?: string;
 }
 
 export class WorkSessionService {
@@ -462,6 +467,22 @@ export class WorkSessionService {
         data.durationMinutes = updates.durationMinutes;
         data.durationSeconds = updates.durationMinutes * 60;
       }
+      if (updates.inTime !== undefined || updates.outTime !== undefined) {
+        if (session.status !== 'COMPLETED') {
+          throw new WorkSessionConflictError('Finish the session before editing its in/out times.');
+        }
+        if (!updates.inTime || !updates.outTime || !updates.timeZone) {
+          throw new Error('Both inTime and outTime plus a valid timeZone are required.');
+        }
+        const startAt = createLocalDateTime(session.date, updates.inTime, updates.timeZone);
+        const endAt = createLocalDateTime(session.date, updates.outTime, updates.timeZone);
+        if (endAt.getTime() <= startAt.getTime()) {
+          throw new Error('Out time must be later than in time on the same date.');
+        }
+        const seconds = Math.floor((endAt.getTime() - startAt.getTime()) / 1000);
+        data.durationSeconds = seconds;
+        data.durationMinutes = Math.round(seconds / 60);
+      }
       if (updates.status !== undefined) {
         throw new Error('Use the dedicated pause, resume, or finish action to change session status.');
       }
@@ -498,6 +519,8 @@ export class WorkSessionService {
           hours,
           workSessionId: id,
           isWfh: updated.mode === 'wfh',
+          inTime: updates.inTime ?? prevPayload.inTime ?? null,
+          outTime: updates.outTime ?? prevPayload.outTime ?? null,
         },
       }, tx as TransactionalDbClient);
       return updated;
