@@ -69,11 +69,9 @@ export class WorkSessionService {
     // Atomically acquire per-user advisory lock, verify state, and create session + log (#155, #156)
     return await db.$transaction(async (tx) => {
       // 1. Acquire per-user advisory lock to serialize concurrent start requests
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal if advisory locking is not supported in isolated test/mock environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       // 2. Re-check if there is already an active or paused session under the lock
       const activeCandidates = await tx.workSession.findMany({
@@ -115,10 +113,9 @@ export class WorkSessionService {
       }
 
       if (active) {
-        // Idempotent protection against double-click: return the existing active session
-        if (active.date === date) {
-          return active;
-        }
+        // A retry with the same client-generated ID is idempotent. A different
+        // request must not silently adopt another session, even on the same date.
+        if (id && active.id === id) return active;
         const reconciledActive = reconcileWorkSessionState(active);
         throw new Error(
           `A work session is already ${reconciledActive.status.toLowerCase()} on ${active.date}.`
@@ -188,11 +185,9 @@ export class WorkSessionService {
    */
   public static async pauseSession(userId: string, id: string) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
@@ -266,11 +261,9 @@ export class WorkSessionService {
    */
   public static async resumeSession(userId: string, id: string) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
@@ -337,11 +330,9 @@ export class WorkSessionService {
    */
   public static async finishSession(userId: string, id: string) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
@@ -427,28 +418,24 @@ export class WorkSessionService {
    * Updates an existing work session. Rejects invalid updates without false success reports (#192).
    */
   public static async updateSession(userId: string, id: string, updates: WorkSessionUpdateInput) {
-    const session = await db.workSession.findFirst({
-      where: { id, userId, deletedAt: null }
-    });
-    if (!session) {
-      throw new Error('Work session not found or unauthorized.');
-    }
+    return db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
+      const session = await tx.workSession.findFirst({
+        where: { id, userId, deletedAt: null },
+      });
+      if (!session) throw new Error('Work session not found or unauthorized.');
 
-    const data: { mode?: string; durationMinutes?: number; durationSeconds?: number; status?: string } = {};
-    if (updates.mode !== undefined) data.mode = updates.mode;
-    if (updates.durationMinutes !== undefined) {
-      data.durationMinutes = updates.durationMinutes;
-      data.durationSeconds = updates.durationMinutes * 60;
-    }
-    if (updates.status !== undefined) data.status = updates.status;
-
-    if (Object.keys(data).length === 0) {
-      throw new Error('No valid update fields provided.');
-    }
-
-    return await db.workSession.update({
-      where: { id },
-      data
+      const data: { mode?: string; durationMinutes?: number; durationSeconds?: number } = {};
+      if (updates.mode !== undefined) data.mode = updates.mode;
+      if (updates.durationMinutes !== undefined) {
+        data.durationMinutes = updates.durationMinutes;
+        data.durationSeconds = updates.durationMinutes * 60;
+      }
+      if (updates.status !== undefined) {
+        throw new Error('Use the dedicated pause, resume, or finish action to change session status.');
+      }
+      if (Object.keys(data).length === 0) throw new Error('No valid update fields provided.');
+      return tx.workSession.update({ where: { id }, data });
     });
   }
 
@@ -464,6 +451,8 @@ export class WorkSessionService {
   }) {
     // Atomically create session + ActivityLog; set status=COMPLETED immediately (#P0, #P1)
     return await db.$transaction(async (tx) => {
+      // Manual inserts share the same user-level serialization boundary as timer sessions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${params.userId}))`;
       const session = await tx.workSession.create({
         data: {
           id: params.id || undefined,
@@ -519,11 +508,9 @@ export class WorkSessionService {
    */
   public static async deleteSession(userId: string, id: string) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
