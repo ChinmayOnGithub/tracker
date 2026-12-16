@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 
 import { requireAuth, requireOwnership } from '@/lib/auth-guards'
 import { ActivityService } from '@/lib/services/ActivityService'
+import { WorkSessionConflictError } from '@/modules/work/services/WorkSessionService'
 import { isFeatureEnabled } from '@/lib/feature-flags'
 import { SyncedActivityService } from '@/lib/services/SyncedActivityService'
 import { createLocalDateTime } from '@/lib/dateUtils'
@@ -288,6 +289,7 @@ export async function logWorkPresence(data: {
   accumulatedSeconds?: number | null
   currentSegmentStartedAt?: string | null
   workSessionId?: string | null
+  expectedVersion?: number
 }) {
   try {
     const { user, record: template } = await requireOwnership<ActivityTemplate>('activityTemplate', data.templateId)
@@ -336,6 +338,9 @@ export async function logWorkPresence(data: {
           include: { activityLog: { select: { activityId: true, userId: true, deletedAt: true } } },
         })
         if (!linkedSession) throw new Error('Work session not found or unauthorized.')
+        if (data.expectedVersion !== undefined && linkedSession.version !== data.expectedVersion) {
+          throw new WorkSessionConflictError()
+        }
         if (linkedSession.activityLog && (
           linkedSession.activityLog.activityId !== data.templateId ||
           linkedSession.activityLog.userId !== user.id ||
