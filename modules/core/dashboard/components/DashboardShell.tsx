@@ -205,10 +205,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   ].filter(item => canAccess(item.id) && visibleModules[item.id] !== false)
 
   // Modules hidden from the main navigation remain discoverable in More.
+  // Only exclude items that are actually rendered in the mobile bottom bar.
+  // Journal and Notes are not pinned there, so they must remain available in More.
   const moreNavItems = allNavItems.filter(item =>
     !['today', 'calendar', 'settings'].includes(item.id) &&
-    canAccess(item.id) &&
-    !bottomNavItems.some(bottomItem => bottomItem.id === item.id)
+    canAccess(item.id)
   )
 
   // Desktop More is a discovery area, not a replacement for the existing sidebar.
