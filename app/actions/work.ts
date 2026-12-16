@@ -117,7 +117,6 @@ export async function updateWorkSessionAction(
   try {
     const user = await requireAuth()
     const session = await WorkSessionService.updateSession(user.id, id, updates, expectedVersion)
-    revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to update work session'
