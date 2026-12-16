@@ -15,7 +15,7 @@ import { TableHeader as TiptapTableHeader } from '@tiptap/extension-table-header
 import { TableCell as TiptapTableCell } from '@tiptap/extension-table-cell'
 import {
   Bold, Italic, Underline as UnderlineIcon, List, CheckSquare,
-  Heading1, Heading2, Highlighter, Quote, Code, Undo2, Redo2,
+  Heading1, Heading2, Heading3, Highlighter, Quote, Code, Undo2, Redo2,
   Eraser, Image as ImageIcon, Table as TableIcon, MoreHorizontal, Link as LinkIcon,
   X
 } from 'lucide-react'
