@@ -179,7 +179,7 @@ interface StoreContextType {
   ensureLeaveAllowancesAction: (year: number) => Promise<void>
 
   // Journal Actions
-  upsertJournalAction: (date: string, fields: any) => Promise<void>
+  upsertJournalAction: (date: string, fields: any) => Promise<{ success: boolean; error?: string }>
   deleteJournalAction: (id: string) => Promise<void>
 
   // Weight Actions
