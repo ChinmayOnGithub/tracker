@@ -113,6 +113,7 @@ export class WorkSessionService {
           await tx.workSession.update({
             where: { id: candidate.id },
             data: {
+              version: { increment: 1 },
               status: 'COMPLETED',
               startedAt: null,
               endedAt: candidate.endedAt ?? candidate.updatedAt,
@@ -124,6 +125,7 @@ export class WorkSessionService {
           await tx.workSession.update({
             where: { id: candidate.id },
             data: {
+              version: { increment: 1 },
               status: 'PAUSED',
               startedAt: null,
             },
