@@ -112,9 +112,10 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     }
   }, [initialEntries, initialize])
 
-  const baseEntries = state.journalEntries.length > 0 ? state.journalEntries : initialEntries
+  // Merge server-provided history with the local-first cache. A stale cache from
+  // another signed-in account must not hide the current user's initial entries.
   const rawEntries = Array.from(
-    new Map([...baseEntries, ...additionalEntries].map(entry => [entry.id, entry])).values()
+    new Map([...initialEntries, ...state.journalEntries, ...additionalEntries].map(entry => [entry.id, entry])).values()
   )
   // Fail closed: never render journal records until the authenticated user is known,
   // and never accept records without an exact owner match.
@@ -357,9 +358,8 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   }
 
   const activeDateRef = useRef(activeDate)
-  useEffect(() => {
-    activeDateRef.current = activeDate
-  }, [activeDate])
+  // Keep async uploads and saves tied to the date shown in the current render.
+  activeDateRef.current = activeDate
 
   const pendingSavesRef = useRef(new Map<string, { date: string; content: string; revision: number }>())
   const autosaveTimerRef = useRef<Timer | null>(null)
@@ -642,8 +642,17 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
             return (
               <div
                 key={entry.id}
+                role="button"
+                tabIndex={0}
+                aria-current={isActive ? 'true' : undefined}
                 onClick={() => handleNavigateDate(dateStr)}
-                className={`group relative flex flex-col gap-1.5 px-3 py-3 rounded-[var(--radius-md)] cursor-pointer transition-all duration-150 border-l-4 ${
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    handleNavigateDate(dateStr)
+                  }
+                }}
+                className={`group relative flex flex-col gap-1.5 px-3 py-3 rounded-[var(--radius-md)] cursor-pointer transition-all duration-150 border-l-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                   isActive
                     ? 'bg-[var(--accent)] border-l-[var(--primary)] shadow-xs'
                     : 'border-l-transparent text-[var(--foreground)] hover:bg-[var(--accent)]/40 hover:translate-x-0.5'
