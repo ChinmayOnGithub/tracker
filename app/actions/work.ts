@@ -64,10 +64,14 @@ export async function resumeWorkSessionAction(id: string, expectedVersion?: numb
   }
 }
 
-export async function finishWorkSessionAction(id: string, expectedVersion?: number, timeZone?: string) {
+export async function finishWorkSessionAction(id: string, expectedVersion?: number, timeZone?: string, finishedAtIso?: string) {
   try {
     const user = await requireAuth()
-    const session = await WorkSessionService.finishSession(user.id, id, expectedVersion, timeZone || 'UTC')
+    const finishedAt = finishedAtIso ? new Date(finishedAtIso) : undefined
+    if (finishedAtIso && !Number.isFinite(finishedAt?.getTime())) {
+      return { success: false as const, error: 'Invalid finish timestamp.' }
+    }
+    const session = await WorkSessionService.finishSession(user.id, id, expectedVersion, timeZone || 'UTC', finishedAt)
     revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
