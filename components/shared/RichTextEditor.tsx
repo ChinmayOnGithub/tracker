@@ -15,11 +15,11 @@ import { TableHeader as TiptapTableHeader } from '@tiptap/extension-table-header
 import { TableCell as TiptapTableCell } from '@tiptap/extension-table-cell'
 import {
   Bold, Italic, Underline as UnderlineIcon, List, CheckSquare,
-  Heading1, Heading2, Heading3, Highlighter, Quote, Code, Undo2, Redo2,
-  Eraser, Image as ImageIcon, Table as TableIcon, Link as LinkIcon,
+  Heading1, Heading2, Highlighter, Quote, Code, Undo2, Redo2,
+  Eraser, Image as ImageIcon, Table as TableIcon, MoreHorizontal, Link as LinkIcon,
   X
 } from 'lucide-react'
-import { Button } from '@/design-system'
+import { Button, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/design-system'
 
 const CustomImage = ImageExtension.extend({
   addAttributes() {
@@ -50,6 +50,8 @@ export interface RichTextEditorProps {
   onBlur?: () => void
   onImageUploadRequested?: () => void
   autoFocus?: boolean
+  /** Keep the formatting toolbar visible for focused writing surfaces such as Journal. */
+  toolbarMode?: 'focus' | 'always'
 }
 
 export const RichTextEditor: React.FC<RichTextEditorProps> = ({
@@ -63,16 +65,33 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   onBlur,
   onImageUploadRequested,
   autoFocus = false,
+  toolbarMode = 'focus',
 }) => {
+  const [isFocused, setIsFocused] = useState(false)
+  const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [selectedImageNode, setSelectedImageNode] = useState<{ element: HTMLImageElement; pos: number } | null>(null)
+
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isFocusedRef = useRef(false)
   const lastValueRef = useRef(value)
 
   const handleEditorFocus = useCallback(() => {
+    if (blurTimerRef.current) {
+      clearTimeout(blurTimerRef.current)
+      blurTimerRef.current = null
+    }
+    setIsFocused(true)
+    isFocusedRef.current = true
     onFocus?.()
   }, [onFocus])
 
   const handleEditorBlur = useCallback(() => {
-    onBlur?.()
+    // Graceful delayed collapse so toolbar button clicks aren't lost
+    blurTimerRef.current = setTimeout(() => {
+      setIsFocused(false)
+      isFocusedRef.current = false
+      onBlur?.()
+    }, 250)
   }, [onBlur])
 
   const editor = useEditor({
@@ -199,30 +218,152 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   return (
     <div className={`relative flex flex-col w-full flex-1 h-full min-h-0 ${className}`}>
-      {/* Always-visible formatting toolbar: no focus-triggered popups. */}
-      <div className="sticky top-0 z-30 mb-3 shrink-0 rounded-[var(--card-radius)] border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-2 shadow-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().undo().run() }} title="Undo" icon={<Undo2 size={14} />} />
-          <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().redo().run() }} title="Redo" icon={<Redo2 size={14} />} />
-          <span className="mx-1 h-5 w-px bg-[var(--color-border)]" />
-          <Button variant={editor?.isActive('bold') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBold().run() }} title="Bold" icon={<Bold size={14} />} />
-          <Button variant={editor?.isActive('italic') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleItalic().run() }} title="Italic" icon={<Italic size={14} />} />
-          <Button variant={editor?.isActive('underline') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleUnderline().run() }} title="Underline" icon={<UnderlineIcon size={14} />} />
-          <Button variant={editor?.isActive('highlight') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHighlight().run() }} title="Highlight" icon={<Highlighter size={14} />} />
-          <span className="mx-1 h-5 w-px bg-[var(--color-border)]" />
-          <Button variant={editor?.isActive('heading', { level: 1 }) ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 1 }).run() }} title="Heading 1" icon={<Heading1 size={14} />} />
-          <Button variant={editor?.isActive('heading', { level: 2 }) ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 2 }).run() }} title="Heading 2" icon={<Heading2 size={14} />} />
-          <Button variant={editor?.isActive('heading', { level: 3 }) ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 3 }).run() }} title="Heading 3" icon={<Heading3 size={14} />} />
-          <Button variant={editor?.isActive('bulletList') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBulletList().run() }} title="Bullet list" icon={<List size={14} />} />
-          <Button variant={editor?.isActive('taskList') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleTaskList().run() }} title="Checklist" icon={<CheckSquare size={14} />} />
-          <Button variant={editor?.isActive('blockquote') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBlockquote().run() }} title="Quote" icon={<Quote size={14} />} />
-          <Button variant={editor?.isActive('codeBlock') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleCodeBlock().run() }} title="Code block" icon={<Code size={14} />} />
-          <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }} title="Insert table" icon={<TableIcon size={14} />} />
-          <Button variant={editor?.isActive('link') ? 'primary' : 'outline'} size="icon-sm" onMouseDown={e => { e.preventDefault(); setLink() }} title="Add or edit link" icon={<LinkIcon size={14} />} />
-          {onImageUploadRequested && (
-            <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); onImageUploadRequested() }} title="Insert image" icon={<ImageIcon size={14} />} />
+      {/* ── Slide-Down Formatting Toolbar on Focus ── */}
+      <div
+        className={`sticky top-0 z-30 mb-2 transition-all duration-200 ease-out shrink-0 ${
+          toolbarMode === 'always'
+            ? 'opacity-100 translate-y-0 pointer-events-auto max-h-none overflow-visible'
+            : isFocused
+              ? 'opacity-100 translate-y-0 pointer-events-auto max-h-24'
+              : 'opacity-0 -translate-y-2 pointer-events-none max-h-0 overflow-hidden'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1 p-1 bg-[var(--color-bg-surface)] border border-[var(--color-border)] rounded-[var(--card-radius)] shadow-[var(--card-shadow)] flex-wrap">
+          {/* Primary Quick Actions */}
+          <div className="flex items-center gap-0.5 flex-wrap">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().undo().run() }}
+              title="Undo (Ctrl+Z)"
+              icon={<Undo2 size={13} />}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().redo().run() }}
+              title="Redo (Ctrl+Y)"
+              icon={<Redo2 size={13} />}
+            />
+            <div className="w-px h-3.5 bg-[var(--color-border)] mx-1" />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBold().run() }}
+              title="Bold (Ctrl+B)"
+              icon={<Bold size={13} />}
+              className={editor?.isActive('bold') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleItalic().run() }}
+              title="Italic (Ctrl+I)"
+              icon={<Italic size={13} />}
+              className={editor?.isActive('italic') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleUnderline().run() }}
+              title="Underline (Ctrl+U)"
+              icon={<UnderlineIcon size={13} />}
+              className={editor?.isActive('underline') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHighlight().run() }}
+              title="Highlight"
+              icon={<Highlighter size={13} />}
+              className={editor?.isActive('highlight') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            <div className="w-px h-3.5 bg-[var(--color-border)] mx-1" />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBulletList().run() }}
+              title="Bullet List"
+              icon={<List size={13} />}
+              className={editor?.isActive('bulletList') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleTaskList().run() }}
+              title="Checklist"
+              icon={<CheckSquare size={13} />}
+              className={editor?.isActive('taskList') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onMouseDown={e => { e.preventDefault(); setLink() }}
+              title="Add Link"
+              icon={<LinkIcon size={13} />}
+              className={editor?.isActive('link') ? 'bg-[var(--color-accent)] font-bold text-[var(--color-primary)]' : ''}
+            />
+            {onImageUploadRequested && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onMouseDown={e => { e.preventDefault(); onImageUploadRequested() }}
+                title="Insert Image"
+                icon={<ImageIcon size={13} />}
+              />
+            )}
+          </div>
+
+          {toolbarMode === 'always' && (
+            <div className="w-full flex flex-wrap items-center gap-0.5 border-t border-[var(--color-border)] pt-1.5">
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 1 }).run() }} title="Heading 1" icon={<Heading1 size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 2 }).run() }} title="Heading 2" icon={<Heading2 size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleHeading({ level: 3 }).run() }} title="Heading 3" icon={<Heading3 size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleBlockquote().run() }} title="Quote block" icon={<Quote size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().toggleCodeBlock().run() }} title="Code block" icon={<Code size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }} title="Insert table" icon={<TableIcon size={14} />} />
+              <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().unsetAllMarks().clearNodes().run() }} title="Clear formatting" icon={<Eraser size={14} />} />
+            </div>
           )}
-          <Button variant="outline" size="icon-sm" onMouseDown={e => { e.preventDefault(); editor?.chain().focus().unsetAllMarks().clearNodes().run() }} title="Clear formatting" icon={<Eraser size={14} />} />
+
+          {toolbarMode !== 'always' && (
+            {/* Secondary Formatting Dropdown */}
+            <div className="flex items-center gap-1">
+              <DropdownMenu open={showMoreMenu} onOpenChange={setShowMoreMenu}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title="More formatting"
+                    icon={<MoreHorizontal size={13} />}
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48 text-xs">
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}>
+                    <Heading1 className="w-3.5 h-3.5 mr-2" /> Heading 1
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}>
+                    <Heading2 className="w-3.5 h-3.5 mr-2" /> Heading 2
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleBlockquote().run()}>
+                    <Quote className="w-3.5 h-3.5 mr-2" /> Quote block
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().toggleCodeBlock().run()}>
+                    <Code className="w-3.5 h-3.5 mr-2" /> Code block
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
+                    <TableIcon className="w-3.5 h-3.5 mr-2" /> Insert 3x3 Table
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => editor?.chain().focus().unsetAllMarks().clearNodes().run()} className="text-rose-500">
+                    <Eraser className="w-3.5 h-3.5 mr-2" /> Clear formatting
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
+
         </div>
       </div>
 
