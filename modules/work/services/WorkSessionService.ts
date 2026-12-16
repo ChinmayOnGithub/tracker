@@ -466,7 +466,41 @@ export class WorkSessionService {
         throw new Error('Use the dedicated pause, resume, or finish action to change session status.');
       }
       if (Object.keys(data).length === 0) throw new Error('No valid update fields provided.');
-      return tx.workSession.update({ where: { id }, data: { ...data, version: { increment: 1 } } });
+      if (session.status === 'ACTIVE' && updates.durationMinutes !== undefined) {
+        throw new WorkSessionConflictError('Pause or finish the running session before editing its duration.');
+      }
+
+      const updated = await tx.workSession.update({
+        where: { id },
+        data: { ...data, version: { increment: 1 } },
+      });
+      const log = await tx.activityLog.findFirst({
+        where: { workSessionId: id, userId, deletedAt: null },
+      });
+      if (!log) throw new Error('Work session activity log is missing; refusing a partial update.');
+
+      const prevPayload = (log.payload || {}) as Record<string, unknown>;
+      const totalSeconds = getWorkSessionElapsedSeconds(updated);
+      const hours = parseFloat((totalSeconds / 3600).toFixed(2));
+      await ActivityService.logActivity({
+        id: log.id,
+        userId,
+        templateId: log.activityId,
+        date: session.date,
+        status: updated.mode === 'office' ? 'done' : 'wfh',
+        workSessionId: id,
+        amount: hours,
+        note: `Updated work session: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${updated.mode.toUpperCase()})`,
+        payload: {
+          ...prevPayload,
+          sessionState: updated.status.toLowerCase(),
+          accumulatedSeconds: totalSeconds,
+          hours,
+          workSessionId: id,
+          isWfh: updated.mode === 'wfh',
+        },
+      }, tx as TransactionalDbClient);
+      return updated;
     });
   }
 
