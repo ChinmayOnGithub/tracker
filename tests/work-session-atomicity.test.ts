@@ -207,6 +207,15 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
     expect(payload.sessionState).toBe('completed')
   })
 
+  it('persists the exact client-captured finish timestamp', async () => {
+    const clickedAt = new Date('2026-10-01T18:42:17.000Z')
+
+    const res = await WorkSessionService.finishSession(userIdA, sessionId, 1, 'UTC', clickedAt)
+
+    expect(res.endedAt?.toISOString()).toBe(clickedAt.toISOString())
+    expect(mockSessions[sessionId].endedAt?.toISOString()).toBe(clickedAt.toISOString())
+  })
+
   it('handles COMPLETED -> COMPLETED finish idempotently', async () => {
     mockSessions[sessionId].status = 'COMPLETED'
     mockSessions[sessionId].endedAt = new Date()
