@@ -27,9 +27,17 @@ export interface JournalEntry {
   reflections: string | null
   lessonsLearned: string | null
   tomorrowPlan: string | null
-  metadata?: unknown
+  metadata?: Record<string, unknown> | string | null
   createdAt: Date | string
   updatedAt: Date | string
+}
+
+function normalizeJournalMetadata(metadata: unknown): Record<string, unknown> | string | null {
+  if (typeof metadata === 'string') return metadata
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+    return metadata as Record<string, unknown>
+  }
+  return null
 }
 
 export interface JournalPanelProps {
@@ -93,7 +101,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       setAdditionalEntries(previous => {
         const merged = new Map(previous.map(entry => [entry.id, entry]))
         for (const entry of result.entries) {
-          if (entry.userId === currentUserId) merged.set(entry.id, entry)
+          if (entry.userId === currentUserId) merged.set(entry.id, { ...entry, metadata: normalizeJournalMetadata(entry.metadata) })
         }
         return Array.from(merged.values())
       })
@@ -235,7 +243,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
         if (result.success) {
           // The server action scopes the query by the authenticated session.
           // Keep the client boundary strict as a second line of defence.
-          setServerSearchEntries(result.entries.filter(entry => entry.userId === currentUserId))
+          setServerSearchEntries(result.entries.filter(entry => entry.userId === currentUserId).map(entry => ({ ...entry, metadata: normalizeJournalMetadata(entry.metadata) })))
         } else {
           setServerSearchEntries([])
           setSearchError(result.error || 'Journal search failed. Please try again.')
