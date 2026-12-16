@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useStore } from '@/lib/store/store'
 import { fetchDashboardDataAction } from '@/app/actions/queries'
-import { searchJournalEntries } from '@/app/actions/journal'
+import { listJournalEntries, searchJournalEntries } from '@/app/actions/journal'
 
 import {
   Trash2, CheckCircle2, CloudOff, Loader2, PlusCircle, Edit3,
@@ -19,7 +19,7 @@ import { toYMD, todayYMD, fmtDateFull, fmtDateMed } from '@/lib/dateUtils'
 
 export interface JournalEntry {
   id: string
-  userId: string
+  userId?: string
   journalDate: Date | string
   content: string
   mood: string | null
@@ -66,17 +66,60 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   } = useStore()
 
   useEffect(() => {
+    setAdditionalEntries([])
+    setListPage(1)
+    setHasMoreEntries(initialEntries.length >= 30)
+    setListError(null)
+  }, [currentUserId, initialEntries.length])
+
+  const handleLoadMoreEntries = async () => {
+    if (!currentUserId || isLoadingMore || !hasMoreEntries) return
+    setIsLoadingMore(true)
+    setListError(null)
+    try {
+      const nextPage = listPage + 1
+      const result = await listJournalEntries(nextPage, 30)
+      if (!result.success) {
+        setListError(result.error || 'Could not load older journal entries.')
+        return
+      }
+      setAdditionalEntries(previous => {
+        const merged = new Map(previous.map(entry => [entry.id, entry]))
+        for (const entry of result.entries) {
+          if (entry.userId === currentUserId) merged.set(entry.id, entry)
+        }
+        return Array.from(merged.values())
+      })
+      setListPage(nextPage)
+      setHasMoreEntries(nextPage * result.limit < result.total)
+    } catch {
+      setListError('Could not load older journal entries. Please try again.')
+    } finally {
+      setIsLoadingMore(false)
+    }
+  }
+
+  useEffect(() => {
     if (initialEntries && initialEntries.length > 0) {
       initialize({ journalEntries: initialEntries })
     }
   }, [initialEntries, initialize])
 
   const currentUserId = userId
-  const rawEntries = state.journalEntries.length > 0 ? state.journalEntries : initialEntries
+  const [additionalEntries, setAdditionalEntries] = useState<JournalEntry[]>([])
+  const [listPage, setListPage] = useState(1)
+  const [hasMoreEntries, setHasMoreEntries] = useState(initialEntries.length >= 30)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+
+  const baseEntries = state.journalEntries.length > 0 ? state.journalEntries : initialEntries
+  const rawEntries = Array.from(
+    new Map([...baseEntries, ...additionalEntries].map(entry => [entry.id, entry])).values()
+  )
   // Fail closed: never render journal records until the authenticated user is known,
   // and never accept records without an exact owner match.
   const entries = currentUserId
-    ? rawEntries.filter(e => e.userId === currentUserId)
+    ? rawEntries.filter(entry => entry.userId === currentUserId)
     : []
 
   const [activeDate, setActiveDateState] = useState<string>(() => state.activeJournalDate || dateParam || today)
@@ -316,13 +359,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
     activeDateRef.current = activeDate
   }, [activeDate])
 
-  const pendingSaveRef = useRef<{ date: string; content: string; revision: number } | null>(null)
+  const pendingSavesRef = useRef(new Map<string, { date: string; content: string; revision: number }>())
   const autosaveTimerRef = useRef<Timer | null>(null)
 
   const saveContent = useCallback(async (targetDate: string, v: string, saveRevision: number) => {
-    if (isSavingRef.current) { 
-      pendingSaveRef.current = { date: targetDate, content: v, revision: saveRevision }
-      return 
+    if (isSavingRef.current) {
+      // Keep the newest pending content for each date. A single pending slot can
+      // drop an entry when users switch dates while an earlier save is in flight.
+      pendingSavesRef.current.set(targetDate, { date: targetDate, content: v, revision: saveRevision })
+      return
     }
     isSavingRef.current = true
     if (targetDate === activeDateRef.current) {
@@ -343,10 +388,10 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
       }
     } finally {
       isSavingRef.current = false
-      if (pendingSaveRef.current !== null) {
-        const next = pendingSaveRef.current
-        pendingSaveRef.current = null
-        saveContent(next.date, next.content, next.revision)
+      const next = pendingSavesRef.current.values().next().value
+      if (next) {
+        pendingSavesRef.current.delete(next.date)
+        void saveContent(next.date, next.content, next.revision)
       }
     }
   }, [upsertJournalAction])
@@ -553,13 +598,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
           <div className="flex items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors px-2 py-1 rounded-[var(--radius-sm)] hover:bg-[var(--accent)]/50 cursor-pointer"
-                >
-                  <SortAsc className="w-3 h-3" />
+                <Button variant="ghost" size="sm" icon={<SortAsc className="w-3 h-3" />}>
                   {sortLabels[sort]}
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-40">
                 {(['newest', 'oldest', 'longest', 'shortest'] as const).map(opt => (
@@ -614,14 +655,15 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
                 <p className="text-xs line-clamp-2 leading-relaxed text-[var(--muted-foreground)]">
                   {preview}
                 </p>
-                <button
-                  onClick={e => { e.stopPropagation(); handleDelete(entry.id, dateStr) }}
-                  className="absolute right-2 bottom-2 sm:opacity-0 sm:group-hover:opacity-100 p-1.5 rounded-[var(--radius-sm)] transition-colors text-[var(--muted-foreground)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                  title="Delete Entry"
-                  aria-label="Delete Entry"
-                >
-                  <Trash2 size={12} />
-                </button>
+                <span className="absolute right-2 bottom-2 sm:opacity-0 sm:group-hover:opacity-100">
+                  <IconButton
+                    icon={<Trash2 size={12} />}
+                    label="Delete entry"
+                    variant="ghost"
+                    size="sm"
+                    onClick={event => { event.stopPropagation(); void handleDelete(entry.id, dateStr) }}
+                  />
+                </span>
               </div>
             )
           })}
@@ -632,6 +674,16 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
                 title={search.trim() ? 'No matches' : 'No entries yet'}
                 description={search.trim() ? `No entries match "${search}"` : 'Write your first journal reflection for today.'}
               />
+            </div>
+          )}
+          {listError && !search.trim() && (
+            <p className="px-3 py-2 text-xs text-[var(--color-danger)]" role="alert">{listError}</p>
+          )}
+          {!search.trim() && hasMoreEntries && (
+            <div className="px-3 py-3">
+              <Button variant="outline" size="sm" block onClick={handleLoadMoreEntries} loading={isLoadingMore}>
+                Load older entries
+              </Button>
             </div>
           )}
         </div>
