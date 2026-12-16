@@ -1374,6 +1374,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode; userId?: strin
       } else {
         updated.push({
           id: finalId,
+          userId,
           journalDate: new Date(`${date}T12:00:00.000Z`).toISOString(),
           content: fields.content !== undefined ? fields.content : '',
           mood: fields.mood || null,
