@@ -462,7 +462,7 @@ export class WorkSessionService {
       if (!session) throw new Error('Work session not found or unauthorized.');
       assertExpectedVersion(session, expectedVersion);
 
-      const data: { mode?: string; durationMinutes?: number; durationSeconds?: number } = {};
+      const data: { mode?: string; durationMinutes?: number; durationSeconds?: number; endedAt?: Date | null } = {};
       if (updates.mode !== undefined) data.mode = updates.mode;
       if (updates.durationMinutes !== undefined) {
         data.durationMinutes = updates.durationMinutes;
