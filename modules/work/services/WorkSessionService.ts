@@ -415,7 +415,6 @@ export class WorkSessionService {
       });
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
-        const pad = (n: number) => String(n).padStart(2, '0');
         const outTime = utcToZonedDateTime(now, timeZone).timeStr;
 
         await ActivityService.logActivity({
