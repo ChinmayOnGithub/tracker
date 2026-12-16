@@ -306,11 +306,18 @@ describe('Production Security, Sync, Auth, Billing & Integrity Suite (#76)', () 
   describe('Sync Data Integrity, Versioning & Idempotency', () => {
     it('SyncPush returns cached response for duplicate clientRequestId (Idempotency)', async () => {
       const origRequireAuth = AuthorizationService.requireAuth
+      const origCreate = db.syncOperation.create
       const origFindUnique = db.syncOperation.findUnique
       try {
         AuthorizationService.requireAuth = mock(() =>
           Promise.resolve({ id: 'user-sync-1', username: 'syncuser', isOwner: false })
         )
+        // The endpoint first claims an idempotency key with create(). A duplicate
+        // must be represented by Prisma's unique-constraint error before reading
+        // the already-completed row.
+        db.syncOperation.create = mock(() =>
+          Promise.reject(Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }))
+        ) as unknown as typeof db.syncOperation.create
 
         const cachedResult = {
           success: true,
@@ -358,25 +365,36 @@ describe('Production Security, Sync, Auth, Billing & Integrity Suite (#76)', () 
         expect(json.results[0].operationId).toBe('req-dup-1')
       } finally {
         AuthorizationService.requireAuth = origRequireAuth
+        db.syncOperation.create = origCreate
         db.syncOperation.findUnique = origFindUnique
       }
     })
 
     it('SyncPush detects stale client version and reports conflict without overwriting', async () => {
       const origRequireAuth = AuthorizationService.requireAuth
-      const origTx = db.$transaction
+      const origCreate = db.syncOperation.create
+      const origUpdate = db.syncOperation.update
       const origFindUnique = db.syncOperation.findUnique
-      const origUpsertOp = db.syncOperation.upsert
-      const origUpsertCur = db.syncCursor.upsert
       const origFindTemplate = db.activityTemplate.findFirst
       try {
         AuthorizationService.requireAuth = mock(() =>
           Promise.resolve({ id: 'user-sync-2', username: 'syncuser2', isOwner: false })
         )
 
+        // This request wins the durable claim. Mock the claim and completion
+        // writes so the test isolates version-conflict handling from FK setup.
+        db.syncOperation.create = mock(() => Promise.resolve({
+          id: 'op-claim',
+          userId: 'user-sync-2',
+          clientRequestId: 'op-conf-1',
+          operationType: 'update',
+          status: 'IN_PROGRESS',
+          responseJson: null,
+          createdAt: new Date(),
+          completedAt: null,
+        })) as unknown as typeof db.syncOperation.create
+        db.syncOperation.update = mock(() => Promise.resolve({})) as unknown as typeof db.syncOperation.update
         db.syncOperation.findUnique = mock(() => Promise.resolve(null)) as unknown as typeof db.syncOperation.findUnique
-        db.syncOperation.upsert = mock(() => Promise.resolve({})) as unknown as typeof db.syncOperation.upsert
-        db.syncCursor.upsert = mock(() => Promise.resolve({})) as unknown as typeof db.syncCursor.upsert
 
         db.activityTemplate.findFirst = mock(() =>
           Promise.resolve({
@@ -438,10 +456,9 @@ describe('Production Security, Sync, Auth, Billing & Integrity Suite (#76)', () 
         expect(json.results[0].resolvedData.version).toBe(5)
       } finally {
         AuthorizationService.requireAuth = origRequireAuth
-        db.$transaction = origTx
+        db.syncOperation.create = origCreate
+        db.syncOperation.update = origUpdate
         db.syncOperation.findUnique = origFindUnique
-        db.syncOperation.upsert = origUpsertOp
-        db.syncCursor.upsert = origUpsertCur
         db.activityTemplate.findFirst = origFindTemplate
       }
     })
