@@ -327,7 +327,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           )}
 
           {toolbarMode !== 'always' && (
-            {/* Secondary Formatting Dropdown */}
+            /* Secondary Formatting Dropdown */
             <div className="flex items-center gap-1">
               <DropdownMenu open={showMoreMenu} onOpenChange={setShowMoreMenu}>
                 <DropdownMenuTrigger asChild>
