@@ -27,7 +27,7 @@ export interface JournalEntry {
   reflections: string | null
   lessonsLearned: string | null
   tomorrowPlan: string | null
-  metadata?: Record<string, unknown> | null
+  metadata?: unknown
   createdAt: Date | string
   updatedAt: Date | string
 }
@@ -264,17 +264,17 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
   const getMetadataImages = (entry: JournalEntry | null): AttachedImage[] => {
     if (!entry || !entry.metadata) return []
     try {
-      const meta = typeof entry.metadata === 'string' ? JSON.parse(entry.metadata) : entry.metadata
-      if (Array.isArray(meta.images)) {
-        return meta.images.map((item: unknown) => {
+      const meta: unknown = typeof entry.metadata === 'string' ? JSON.parse(entry.metadata) : entry.metadata
+      if (typeof meta !== 'object' || meta === null || !('images' in meta) || !Array.isArray(meta.images)) {
+        return []
+      }
+      return meta.images.map((item: unknown) => {
           if (typeof item === 'string') {
             return { name: `image.png`, data: item }
           }
           const obj = item as { name?: string; data?: string } | null
           return { name: obj?.name || `image.png`, data: obj?.data || '' }
-        })
-      }
-      return []
+      })
     } catch {
       return []
     }
