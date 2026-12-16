@@ -187,6 +187,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     [user, guestPerms, entitlements]
   )
 
+  // Keep every registered module discoverable in navigation. Authorization remains
+  // enforced by canAccess here and by the server route guard on direct navigation.
+  // Keep the desktop sidebar governed by the existing module visibility setting.
   const navItems = allNavItems.filter(item => {
     if (!canAccess(item.id)) return false
     return visibleModules[item.id] !== false
@@ -198,22 +201,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     { id: 'journal', label: 'Journal', icon: BookOpen },
     { id: 'notes', label: 'Notes', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
-  ].filter(item => {
-    if (!canAccess(item.id)) return false
-    return visibleModules[item.id] !== false
-  })
+  ].filter(item => canAccess(item.id) && visibleModules[item.id] !== false)
 
-  const moreNavItems = [
-    { id: 'activities', label: 'Activities', icon: CheckSquare },
-    { id: 'leave', label: 'Time Off', icon: CalendarX },
-    { id: 'weight', label: 'Weight', icon: Scale },
-    { id: 'links', label: 'Link Library', icon: Link2 },
-    { id: 'documents', label: 'Secure Vault', icon: FileText },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ].filter(item => {
-    if (!canAccess(item.id)) return false
-    return visibleModules[item.id] !== false
-  })
+  // Modules hidden from the main navigation remain discoverable in More.
+  const moreNavItems = allNavItems.filter(item =>
+    !['today', 'calendar', 'settings'].includes(item.id) &&
+    canAccess(item.id) &&
+    !bottomNavItems.some(bottomItem => bottomItem.id === item.id)
+  )
 
   const currentItem = allNavItems.find(item => item.id === activeTab)
 

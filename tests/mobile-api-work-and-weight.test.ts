@@ -75,6 +75,7 @@ describe('Mobile API Work Session & Weight Tracking Suite', () => {
         endedAt: null,
         durationMinutes: 45,
         durationSeconds: 2700,
+        version: 1,
         loggingMode: 'timer',
         manualMinutes: 0,
         createdAt: new Date(),

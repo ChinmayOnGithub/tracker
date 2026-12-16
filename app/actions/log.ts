@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 
 import { requireAuth, requireOwnership } from '@/lib/auth-guards'
 import { ActivityService } from '@/lib/services/ActivityService'
+import { WorkSessionConflictError } from '@/modules/work/services/WorkSessionService'
 import { isFeatureEnabled } from '@/lib/feature-flags'
 import { SyncedActivityService } from '@/lib/services/SyncedActivityService'
 import { createLocalDateTime } from '@/lib/dateUtils'
@@ -288,6 +289,7 @@ export async function logWorkPresence(data: {
   accumulatedSeconds?: number | null
   currentSegmentStartedAt?: string | null
   workSessionId?: string | null
+  expectedVersion?: number
 }) {
   try {
     const { user, record: template } = await requireOwnership<ActivityTemplate>('activityTemplate', data.templateId)
@@ -298,6 +300,8 @@ export async function logWorkPresence(data: {
     }
 
     const result = await db.$transaction(async (tx) => {
+      // Serialize legacy dashboard writes with every canonical web/mobile session action.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${user.id}))`;
       await acquireWorkTrackerLock(tx, user.id, data.templateId, data.date)
 
       const logDate = new Date(data.date + 'T12:00:00.000Z')
@@ -309,7 +313,7 @@ export async function logWorkPresence(data: {
         if (existing) await ActivityService.deleteLog(user.id, existing.id, tx)
         await tx.workSession.updateMany({
           where: { userId: user.id, date: data.date, deletedAt: null },
-          data: { deletedAt: new Date() },
+          data: { deletedAt: new Date(), version: { increment: 1 } },
         })
         return null
       }
@@ -334,6 +338,12 @@ export async function logWorkPresence(data: {
           include: { activityLog: { select: { activityId: true, userId: true, deletedAt: true } } },
         })
         if (!linkedSession) throw new Error('Work session not found or unauthorized.')
+        if (data.expectedVersion === undefined) {
+          throw new WorkSessionConflictError('Refresh the Work Tracker before saving this session. A session revision is required.');
+        }
+        if (linkedSession.version !== data.expectedVersion) {
+          throw new WorkSessionConflictError()
+        }
         if (linkedSession.activityLog && (
           linkedSession.activityLog.activityId !== data.templateId ||
           linkedSession.activityLog.userId !== user.id ||
@@ -377,6 +387,7 @@ export async function logWorkPresence(data: {
           data: {
             mode: data.status,
             status: wsStatus,
+            version: { increment: 1 },
             startedAt:
               wsStatus === 'ACTIVE'
                 ? data.currentSegmentStartedAt
@@ -442,6 +453,7 @@ export async function restoreWorkPresence(logId: string) {
     const user = await requireAuth()
 
     const restoredLog = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${user.id}))`;
       const deletedLog = await tx.activityLog.findFirst({
         where: {
           id: logId,
@@ -469,7 +481,7 @@ export async function restoreWorkPresence(logId: string) {
       if (deletedLog.workSessionId) {
         await tx.workSession.updateMany({
           where: { id: deletedLog.workSessionId, userId: user.id, deletedAt: { not: null } },
-          data: { deletedAt: null },
+          data: { deletedAt: null, version: { increment: 1 } },
         })
       }
 

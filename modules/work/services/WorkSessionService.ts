@@ -24,19 +24,36 @@ function formatSessionWithServerState<
 >(ws: T, nowMs: number) {
   const reconciled = reconcileWorkSessionState(ws);
   const elapsedSeconds = getWorkSessionElapsedSeconds(ws, nowMs);
+  const activityPayload = (ws.activityLog as { payload?: Record<string, unknown> } | undefined)?.payload;
   const { activityLog: _activityLog, ...rest } = ws;
   return {
     ...rest,
     status: reconciled.status,
     startedAt: reconciled.startedAt,
     elapsedSeconds,
+    inTime: typeof activityPayload?.inTime === 'string' ? activityPayload.inTime : null,
+    outTime: typeof activityPayload?.outTime === 'string' ? activityPayload.outTime : null,
   };
+}
+
+export class WorkSessionConflictError extends Error {
+  constructor(message = 'This work session changed on another device. Refresh and try again.') {
+    super(message);
+    this.name = 'WorkSessionConflictError';
+  }
+}
+
+function assertExpectedVersion(session: { version?: number }, expectedVersion?: number) {
+  if (expectedVersion !== undefined && session.version !== expectedVersion) throw new WorkSessionConflictError();
 }
 
 export interface WorkSessionUpdateInput {
   mode?: string;
   durationMinutes?: number;
   status?: string;
+  inTime?: string;
+  outTime?: string;
+  timeZone?: string;
 }
 
 export class WorkSessionService {
@@ -69,10 +86,19 @@ export class WorkSessionService {
     // Atomically acquire per-user advisory lock, verify state, and create session + log (#155, #156)
     return await db.$transaction(async (tx) => {
       // 1. Acquire per-user advisory lock to serialize concurrent start requests
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal if advisory locking is not supported in isolated test/mock environments
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
+
+      // Stable client IDs make retries safe even if the original response was lost.
+      if (id) {
+        const priorRequest = await tx.workSession.findFirst({ where: { id, userId, deletedAt: null } });
+        if (priorRequest) {
+          if (priorRequest.date !== date || priorRequest.mode !== mode || priorRequest.loggingMode !== 'timer') {
+            throw new WorkSessionConflictError('This request ID was already used for a different work-session operation.');
+          }
+          return priorRequest;
+        }
       }
 
       // 2. Re-check if there is already an active or paused session under the lock
@@ -93,6 +119,7 @@ export class WorkSessionService {
           await tx.workSession.update({
             where: { id: candidate.id },
             data: {
+              version: { increment: 1 },
               status: 'COMPLETED',
               startedAt: null,
               endedAt: candidate.endedAt ?? candidate.updatedAt,
@@ -104,6 +131,7 @@ export class WorkSessionService {
           await tx.workSession.update({
             where: { id: candidate.id },
             data: {
+              version: { increment: 1 },
               status: 'PAUSED',
               startedAt: null,
             },
@@ -115,10 +143,9 @@ export class WorkSessionService {
       }
 
       if (active) {
-        // Idempotent protection against double-click: return the existing active session
-        if (active.date === date) {
-          return active;
-        }
+        // A retry with the same client-generated ID is idempotent. A different
+        // request must not silently adopt another session, even on the same date.
+        if (id && active.id === id) return active;
         const reconciledActive = reconcileWorkSessionState(active);
         throw new Error(
           `A work session is already ${reconciledActive.status.toLowerCase()} on ${active.date}.`
@@ -186,13 +213,11 @@ export class WorkSessionService {
    * Session status is set to PAUSED without setting endedAt (#155).
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async pauseSession(userId: string, id: string) {
+  public static async pauseSession(userId: string, id: string, expectedVersion?: number) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
@@ -207,6 +232,7 @@ export class WorkSessionService {
       if (currentStatus === 'PAUSED') {
         return session;
       }
+      assertExpectedVersion(session, expectedVersion);
       if (currentStatus === 'COMPLETED') {
         throw new Error('Cannot pause a completed work session.');
       }
@@ -224,6 +250,7 @@ export class WorkSessionService {
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: 'PAUSED',
           durationSeconds: totalSeconds,
           durationMinutes: totalMinutes,
@@ -264,13 +291,11 @@ export class WorkSessionService {
    * Resumes a paused work session without losing accumulated duration.
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async resumeSession(userId: string, id: string) {
+  public static async resumeSession(userId: string, id: string, expectedVersion?: number) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
@@ -285,6 +310,7 @@ export class WorkSessionService {
       if (currentStatus === 'ACTIVE' && session.endedAt === null) {
         return session;
       }
+      assertExpectedVersion(session, expectedVersion);
       if (currentStatus === 'COMPLETED') {
         throw new Error('Cannot resume a completed work session.');
       }
@@ -293,6 +319,7 @@ export class WorkSessionService {
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: 'ACTIVE',
           startedAt: now,
           endedAt: null,
@@ -335,13 +362,11 @@ export class WorkSessionService {
    * Finalizes/stops a work session and logs the final duration.
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async finishSession(userId: string, id: string) {
+  public static async finishSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC') {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null }
@@ -356,6 +381,7 @@ export class WorkSessionService {
       if (currentStatus === 'COMPLETED') {
         return session;
       }
+      assertExpectedVersion(session, expectedVersion);
 
       const now = new Date();
       let totalSeconds = (session.durationSeconds && session.durationSeconds > 0)
@@ -375,6 +401,7 @@ export class WorkSessionService {
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: 'COMPLETED',
           startedAt: null,
           endedAt: now,
@@ -388,8 +415,7 @@ export class WorkSessionService {
       });
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
-        const pad = (n: number) => String(n).padStart(2, '0');
-        const outTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        const outTime = utcToZonedDateTime(now, timeZone).timeStr;
 
         await ActivityService.logActivity({
           id: log.id,
@@ -426,29 +452,78 @@ export class WorkSessionService {
   /**
    * Updates an existing work session. Rejects invalid updates without false success reports (#192).
    */
-  public static async updateSession(userId: string, id: string, updates: WorkSessionUpdateInput) {
-    const session = await db.workSession.findFirst({
-      where: { id, userId, deletedAt: null }
-    });
-    if (!session) {
-      throw new Error('Work session not found or unauthorized.');
-    }
+  public static async updateSession(userId: string, id: string, updates: WorkSessionUpdateInput, expectedVersion?: number) {
+    return db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
+      const session = await tx.workSession.findFirst({
+        where: { id, userId, deletedAt: null },
+      });
+      if (!session) throw new Error('Work session not found or unauthorized.');
+      assertExpectedVersion(session, expectedVersion);
 
-    const data: { mode?: string; durationMinutes?: number; durationSeconds?: number; status?: string } = {};
-    if (updates.mode !== undefined) data.mode = updates.mode;
-    if (updates.durationMinutes !== undefined) {
-      data.durationMinutes = updates.durationMinutes;
-      data.durationSeconds = updates.durationMinutes * 60;
-    }
-    if (updates.status !== undefined) data.status = updates.status;
+      const data: { mode?: string; durationMinutes?: number; durationSeconds?: number; endedAt?: Date | null } = {};
+      if (updates.mode !== undefined) data.mode = updates.mode;
+      if (updates.durationMinutes !== undefined) {
+        data.durationMinutes = updates.durationMinutes;
+        data.durationSeconds = updates.durationMinutes * 60;
+      }
+      if (updates.inTime !== undefined || updates.outTime !== undefined) {
+        if (session.status !== 'COMPLETED') {
+          throw new WorkSessionConflictError('Finish the session before editing its in/out times.');
+        }
+        if (!updates.inTime || !updates.outTime || !updates.timeZone) {
+          throw new Error('Both inTime and outTime plus a valid timeZone are required.');
+        }
+        const startAt = createLocalDateTime(session.date, updates.inTime, updates.timeZone);
+        const endAt = createLocalDateTime(session.date, updates.outTime, updates.timeZone);
+        if (endAt.getTime() <= startAt.getTime()) {
+          throw new Error('Out time must be later than in time on the same date.');
+        }
+        const seconds = Math.floor((endAt.getTime() - startAt.getTime()) / 1000);
+        data.durationSeconds = seconds;
+        data.durationMinutes = Math.round(seconds / 60);
+      }
+      if (updates.status !== undefined) {
+        throw new Error('Use the dedicated pause, resume, or finish action to change session status.');
+      }
+      if (Object.keys(data).length === 0) throw new Error('No valid update fields provided.');
+      if (session.status === 'ACTIVE' && updates.durationMinutes !== undefined) {
+        throw new WorkSessionConflictError('Pause or finish the running session before editing its duration.');
+      }
 
-    if (Object.keys(data).length === 0) {
-      throw new Error('No valid update fields provided.');
-    }
+      const updated = await tx.workSession.update({
+        where: { id },
+        data: { ...data, version: { increment: 1 } },
+      });
+      const log = await tx.activityLog.findFirst({
+        where: { workSessionId: id, userId, deletedAt: null },
+      });
+      if (!log) throw new Error('Work session activity log is missing; refusing a partial update.');
 
-    return await db.workSession.update({
-      where: { id },
-      data
+      const prevPayload = (log.payload || {}) as Record<string, unknown>;
+      const totalSeconds = getWorkSessionElapsedSeconds(updated);
+      const hours = parseFloat((totalSeconds / 3600).toFixed(2));
+      await ActivityService.logActivity({
+        id: log.id,
+        userId,
+        templateId: log.activityId,
+        date: session.date,
+        status: updated.mode === 'office' ? 'done' : 'wfh',
+        workSessionId: id,
+        amount: hours,
+        note: `Updated work session: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${updated.mode.toUpperCase()})`,
+        payload: {
+          ...prevPayload,
+          sessionState: updated.status.toLowerCase(),
+          accumulatedSeconds: totalSeconds,
+          hours,
+          workSessionId: id,
+          isWfh: updated.mode === 'wfh',
+          inTime: updates.inTime ?? prevPayload.inTime ?? null,
+          outTime: updates.outTime ?? prevPayload.outTime ?? null,
+        },
+      }, tx as TransactionalDbClient);
+      return updated;
     });
   }
 
@@ -464,6 +539,17 @@ export class WorkSessionService {
   }) {
     // Atomically create session + ActivityLog; set status=COMPLETED immediately (#P0, #P1)
     return await db.$transaction(async (tx) => {
+      // Manual inserts share the same user-level serialization boundary as timer sessions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${params.userId}))`;
+      if (params.id) {
+        const priorRequest = await tx.workSession.findFirst({ where: { id: params.id, userId: params.userId, deletedAt: null } });
+        if (priorRequest) {
+          if (priorRequest.date !== params.date || priorRequest.mode !== params.mode || priorRequest.loggingMode !== 'manual' || priorRequest.durationMinutes !== params.durationMinutes) {
+            throw new WorkSessionConflictError('This request ID was already used for a different manual work entry.');
+          }
+          return priorRequest;
+        }
+      }
       const session = await tx.workSession.create({
         data: {
           id: params.id || undefined,
@@ -490,15 +576,7 @@ export class WorkSessionService {
         tx
       );
 
-      const daySessions = await tx.workSession.findMany({
-        where: { userId: params.userId, date: params.date, deletedAt: null },
-      });
-      const totalDaySeconds = daySessions.reduce(
-        (sum, s) => sum + getWorkSessionElapsedSeconds(s),
-        0
-      );
-      const totalDayHours = parseFloat((totalDaySeconds / 3600).toFixed(2));
-      const totalDayMinutes = Math.round(totalDaySeconds / 60);
+      const sessionHours = parseFloat((params.durationMinutes / 60).toFixed(2));
 
       await ActivityService.logActivity({
         userId: params.userId,
@@ -506,10 +584,17 @@ export class WorkSessionService {
         date: params.date,
         status: params.mode === 'office' ? 'done' : 'wfh',
         workSessionId: session.id,
-        amount: totalDayHours,
-        note: `Logged work: ${Math.floor(totalDayMinutes / 60)}h ${totalDayMinutes % 60}m (${params.mode.toUpperCase()})`
+        amount: sessionHours,
+        note: `Logged work: ${Math.floor(params.durationMinutes / 60)}h ${params.durationMinutes % 60}m (${params.mode.toUpperCase()})`,
+        payload: {
+          sessionState: 'completed',
+          accumulatedSeconds: params.durationMinutes * 60,
+          hours: sessionHours,
+          workSessionId: session.id,
+          loggingMode: 'manual',
+          isWfh: params.mode === 'wfh',
+        },
       }, tx);
-
       return session;
     });
   }
@@ -517,52 +602,29 @@ export class WorkSessionService {
   /**
    * Soft deletes a work session and removes the corresponding ActivityLog atomically.
    */
-  public static async deleteSession(userId: string, id: string) {
+  public static async deleteSession(userId: string, id: string, expectedVersion?: number) {
     return await db.$transaction(async (tx) => {
-      try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
-      } catch {
-        // Non-fatal in mock/test environments
-      }
+      // Fail closed: without this transaction-scoped lock, concurrent requests
+      // could both pass the state check and commit conflicting transitions.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
 
       const session = await tx.workSession.findFirst({
-        where: { id, userId, deletedAt: null }
+        where: { id, userId }
       });
-      if (!session) {
-        throw new Error('Work session not found.');
-      }
+      if (!session) throw new Error('Work session not found.');
+      // A retry after a lost DELETE response is successful once the row is already soft-deleted.
+      if (session.deletedAt) return;
+      assertExpectedVersion(session, expectedVersion);
 
       await tx.workSession.update({
         where: { id },
-        data: { deletedAt: new Date() }
+        data: { deletedAt: new Date(), version: { increment: 1 } }
       });
 
-      const remainingSessions = await tx.workSession.findMany({
-        where: { userId, date: session.date, deletedAt: null },
-        orderBy: { createdAt: 'desc' },
+      await tx.activityLog.updateMany({
+        where: { workSessionId: id, userId, deletedAt: null },
+        data: { deletedAt: new Date(), version: { increment: 1 } },
       });
-
-      if (remainingSessions.length === 0) {
-        await tx.activityLog.updateMany({
-          where: { workSessionId: id, userId, deletedAt: null },
-          data: { deletedAt: new Date() }
-        });
-      } else {
-        const latestRemaining = remainingSessions[0];
-        const totalRemainingSeconds = remainingSessions.reduce(
-          (sum, s) => sum + getWorkSessionElapsedSeconds(s),
-          0
-        );
-        const remainingHours = parseFloat((totalRemainingSeconds / 3600).toFixed(2));
-        await tx.activityLog.updateMany({
-          where: { workSessionId: id, userId, deletedAt: null },
-          data: {
-            workSessionId: latestRemaining.id,
-            amount: remainingHours,
-            status: latestRemaining.mode === 'office' ? 'done' : 'wfh',
-          }
-        });
-      }
     });
   }
 

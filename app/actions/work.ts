@@ -16,6 +16,7 @@ export async function getWorkSessionSummaryAction(date: string) {
 }
 
 export async function startWorkSessionAction(params: {
+  id?: string
   date: string
   mode: 'office' | 'wfh'
   inTime?: string
@@ -27,7 +28,7 @@ export async function startWorkSessionAction(params: {
       user.id,
       params.date,
       params.mode,
-      undefined,
+      params.id,
       params.inTime,
       params.timeZone
     )
@@ -39,10 +40,10 @@ export async function startWorkSessionAction(params: {
   }
 }
 
-export async function pauseWorkSessionAction(id: string) {
+export async function pauseWorkSessionAction(id: string, expectedVersion?: number) {
   try {
     const user = await requireAuth()
-    const session = await WorkSessionService.pauseSession(user.id, id)
+    const session = await WorkSessionService.pauseSession(user.id, id, expectedVersion)
     revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
@@ -51,10 +52,10 @@ export async function pauseWorkSessionAction(id: string) {
   }
 }
 
-export async function resumeWorkSessionAction(id: string) {
+export async function resumeWorkSessionAction(id: string, expectedVersion?: number) {
   try {
     const user = await requireAuth()
-    const session = await WorkSessionService.resumeSession(user.id, id)
+    const session = await WorkSessionService.resumeSession(user.id, id, expectedVersion)
     revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
@@ -63,10 +64,10 @@ export async function resumeWorkSessionAction(id: string) {
   }
 }
 
-export async function finishWorkSessionAction(id: string) {
+export async function finishWorkSessionAction(id: string, expectedVersion?: number, timeZone?: string) {
   try {
     const user = await requireAuth()
-    const session = await WorkSessionService.finishSession(user.id, id)
+    const session = await WorkSessionService.finishSession(user.id, id, expectedVersion, timeZone || 'UTC')
     revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
@@ -76,6 +77,7 @@ export async function finishWorkSessionAction(id: string) {
 }
 
 export async function logManualWorkSessionAction(params: {
+  id?: string
   date: string
   mode: 'office' | 'wfh'
   durationMinutes: number
@@ -83,6 +85,7 @@ export async function logManualWorkSessionAction(params: {
   try {
     const user = await requireAuth()
     const session = await WorkSessionService.createManualSession({
+      id: params.id,
       userId: user.id,
       date: params.date,
       mode: params.mode,
@@ -96,10 +99,10 @@ export async function logManualWorkSessionAction(params: {
   }
 }
 
-export async function deleteWorkSessionAction(id: string) {
+export async function deleteWorkSessionAction(id: string, expectedVersion?: number) {
   try {
     const user = await requireAuth()
-    await WorkSessionService.deleteSession(user.id, id)
+    await WorkSessionService.deleteSession(user.id, id, expectedVersion)
     revalidatePath('/')
     return { success: true as const }
   } catch (error) {

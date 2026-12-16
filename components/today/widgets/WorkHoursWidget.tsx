@@ -140,6 +140,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const [lastClearedState, setLastClearedState] = useState<WorkFormState | null>(null)
   const [_showClearUndo, setShowClearUndo] = useState(false)
   const [activeWorkSessionId, setActiveWorkSessionId] = useState<string | null>(null)
+  const [activeWorkSessionVersion, setActiveWorkSessionVersion] = useState<number | null>(null)
+  const startRequestIdRef = useRef<string | null>(null)
+  const manualRequestIdRef = useRef<string | null>(null)
   const [serverSnapshot, setServerSnapshot] = useState<{
     baseElapsedSeconds: number
     receivedAtMs: number
@@ -175,6 +178,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
         null
 
       setActiveWorkSessionId(primary?.id ?? null)
+      setActiveWorkSessionVersion(primary?.version ?? null)
 
       const primaryStatus = primary?.status
       const mappedState: WorkSessionState =
@@ -408,6 +412,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
         sessionState: stateToSave.status !== 'cleared' ? stateToSave.sessionState : null,
         accumulatedSeconds: computedSeconds,
         currentSegmentStartedAt: stateToSave.currentSegmentStartedAt,
+        workSessionId: activeWorkSessionId,
+        expectedVersion: activeWorkSessionVersion ?? undefined,
       })
 
       if (typeof result === 'object' && result !== null && 'success' in result && result.success === false) {
@@ -437,7 +443,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setIsLoggingWork(true)
     setPendingAction('start')
     try {
+      const requestId = startRequestIdRef.current ?? (startRequestIdRef.current = crypto.randomUUID())
       const res = await startWorkSessionAction({
+        id: requestId,
         date: todayStr,
         mode: chosenStatus,
         inTime: formState.inTime || undefined,
@@ -446,6 +454,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       if (!res.success) {
         throw new Error(res.error || 'Failed to start work session.')
       }
+      startRequestIdRef.current = null
       await refreshFromServer()
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : 'Failed to start work session.')
@@ -463,7 +472,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setPendingAction('pause')
     try {
       if (activeWorkSessionId) {
-        const res = await pauseWorkSessionAction(activeWorkSessionId)
+        const res = await pauseWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
         if (!res.success) {
           throw new Error(res.error || 'Failed to pause work session.')
         }
@@ -487,7 +496,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setPendingAction('resume')
     try {
       if (activeWorkSessionId) {
-        const res = await resumeWorkSessionAction(activeWorkSessionId)
+        const res = await resumeWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
         if (!res.success) {
           throw new Error(res.error || 'Failed to resume work session.')
         }
@@ -511,7 +520,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setPendingAction('finish')
     try {
       if (activeWorkSessionId) {
-        const res = await finishWorkSessionAction(activeWorkSessionId)
+        const res = await finishWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined, Intl.DateTimeFormat().resolvedOptions().timeZone)
         if (!res.success) {
           throw new Error(res.error || 'Failed to finish work session.')
         }
@@ -550,12 +559,13 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
     try {
       if (activeWorkSessionId) {
-        const res = await deleteWorkSessionAction(activeWorkSessionId)
+        const res = await deleteWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
         if (!res.success) {
           throw new Error(res.error || 'Failed to clear work session.')
         }
         setFormState(clearedState)
         setActiveWorkSessionId(null)
+        setActiveWorkSessionVersion(null)
         await refreshFromServer()
       } else {
         const saved = await handleSaveWorkPresence({
@@ -922,7 +932,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                         setValidationError(null)
                         setIsLoggingWork(true)
                         setPendingAction('save')
+                        const requestId = manualRequestIdRef.current ?? (manualRequestIdRef.current = crypto.randomUUID())
                         void logManualWorkSessionAction({
+                          id: requestId,
                           date: todayStr,
                           mode: formState.status === 'wfh' ? 'wfh' : 'office',
                           durationMinutes: Math.round(hours * 60),
@@ -931,6 +943,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                             if (!res.success) {
                               throw new Error(res.error || 'Failed to log manual session.')
                             }
+                            manualRequestIdRef.current = null
                             await refreshFromServer()
                           })
                           .catch((err) => {

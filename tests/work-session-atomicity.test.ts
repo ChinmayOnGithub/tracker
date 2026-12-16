@@ -12,6 +12,7 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
   let mockSessions: Record<string, WorkSession>
   let mockLogs: Record<string, ActivityLog>
   let txCommitted: boolean
+  let lockError: Error | null
 
   const origTransaction = db.$transaction
 
@@ -23,6 +24,7 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
     mockSessions = {}
     mockLogs = {}
     txCommitted = false
+    lockError = null
 
     mockSessions[sessionId] = {
       id: sessionId,
@@ -33,6 +35,7 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
       loggingMode: 'timer',
       durationMinutes: 30,
       durationSeconds: 1800,
+      version: 1,
       manualMinutes: 0,
       startedAt: new Date(Date.now() - 30 * 60000),
       endedAt: null,
@@ -66,7 +69,7 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
       const logSnapshot = { ...mockLogs, ['log_1']: { ...mockLogs['log_1'] } }
 
       const fakeTx = {
-        $executeRaw: async () => 1,
+        $executeRaw: async () => { if (lockError) throw lockError; return 1 },
         workSession: {
           findFirst: async ({ where }: { where: { id: string; userId: string; deletedAt?: null } }) => {
             const s = mockSessions[where.id]
@@ -124,6 +127,19 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
         throw err
       }
     }) as unknown as typeof db.$transaction
+  })
+
+  it('fails closed when the transaction advisory lock cannot be acquired', async () => {
+    lockError = new Error('database lock unavailable')
+    await expect(WorkSessionService.pauseSession(userIdA, sessionId)).rejects.toThrow('database lock unavailable')
+    expect(mockSessions[sessionId].status).toBe('ACTIVE')
+    expect(txCommitted).toBe(false)
+  })
+
+  it('rejects stale cross-client revisions without changing the session', async () => {
+    await expect(WorkSessionService.pauseSession(userIdA, sessionId, 99)).rejects.toThrow('changed on another device')
+    expect(mockSessions[sessionId].status).toBe('ACTIVE')
+    expect(mockSessions[sessionId].version).toBe(1)
   })
 
   it('transitions ACTIVE -> PAUSED atomically and updates both WorkSession and ActivityLog', async () => {
