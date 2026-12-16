@@ -762,6 +762,7 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
                   saveJournalDraftAction(activeDate, { content: html })
                 }}
                 onImageUploadRequested={() => fileInputRef.current?.click()}
+                toolbarMode="always"
                 minHeight="100%"
                 className="flex-1 h-full min-h-0"
               />
