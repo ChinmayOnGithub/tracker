@@ -431,6 +431,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
         date: todayStr,
         mode: chosenStatus,
         inTime: formState.inTime || undefined,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       })
       if (!res.success) {
         throw new Error(res.error || 'Failed to start work session.')
