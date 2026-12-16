@@ -33,6 +33,17 @@ function formatSessionWithServerState<
   };
 }
 
+export class WorkSessionConflictError extends Error {
+  constructor(message = 'This work session changed on another device. Refresh and try again.') {
+    super(message);
+    this.name = 'WorkSessionConflictError';
+  }
+}
+
+function assertExpectedVersion(session: { version?: number }, expectedVersion?: number) {
+  if (expectedVersion !== undefined && session.version !== expectedVersion) throw new WorkSessionConflictError();
+}
+
 export interface WorkSessionUpdateInput {
   mode?: string;
   durationMinutes?: number;
@@ -183,7 +194,7 @@ export class WorkSessionService {
    * Session status is set to PAUSED without setting endedAt (#155).
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async pauseSession(userId: string, id: string) {
+  public static async pauseSession(userId: string, id: string, expectedVersion?: number) {
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -195,6 +206,7 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
+      assertExpectedVersion(session, expectedVersion);
 
       const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE');
 
@@ -219,6 +231,7 @@ export class WorkSessionService {
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: 'PAUSED',
           durationSeconds: totalSeconds,
           durationMinutes: totalMinutes,
@@ -259,7 +272,7 @@ export class WorkSessionService {
    * Resumes a paused work session without losing accumulated duration.
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async resumeSession(userId: string, id: string) {
+  public static async resumeSession(userId: string, id: string, expectedVersion?: number) {
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -271,6 +284,7 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
+      assertExpectedVersion(session, expectedVersion);
 
       const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE');
 
@@ -286,6 +300,7 @@ export class WorkSessionService {
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: 'ACTIVE',
           startedAt: now,
           endedAt: null,
@@ -328,7 +343,7 @@ export class WorkSessionService {
    * Finalizes/stops a work session and logs the final duration.
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async finishSession(userId: string, id: string) {
+  public static async finishSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC') {
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -340,6 +355,7 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
+      assertExpectedVersion(session, expectedVersion);
 
       const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE');
 
@@ -366,6 +382,7 @@ export class WorkSessionService {
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: 'COMPLETED',
           startedAt: null,
           endedAt: now,
@@ -380,7 +397,7 @@ export class WorkSessionService {
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const pad = (n: number) => String(n).padStart(2, '0');
-        const outTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        const outTime = utcToZonedDateTime(now, timeZone).timeStr;
 
         await ActivityService.logActivity({
           id: log.id,
@@ -417,13 +434,14 @@ export class WorkSessionService {
   /**
    * Updates an existing work session. Rejects invalid updates without false success reports (#192).
    */
-  public static async updateSession(userId: string, id: string, updates: WorkSessionUpdateInput) {
+  public static async updateSession(userId: string, id: string, updates: WorkSessionUpdateInput, expectedVersion?: number) {
     return db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`;
       const session = await tx.workSession.findFirst({
         where: { id, userId, deletedAt: null },
       });
       if (!session) throw new Error('Work session not found or unauthorized.');
+      assertExpectedVersion(session, expectedVersion);
 
       const data: { mode?: string; durationMinutes?: number; durationSeconds?: number } = {};
       if (updates.mode !== undefined) data.mode = updates.mode;
@@ -435,7 +453,7 @@ export class WorkSessionService {
         throw new Error('Use the dedicated pause, resume, or finish action to change session status.');
       }
       if (Object.keys(data).length === 0) throw new Error('No valid update fields provided.');
-      return tx.workSession.update({ where: { id }, data });
+      return tx.workSession.update({ where: { id }, data: { ...data, version: { increment: 1 } } });
     });
   }
 
@@ -506,7 +524,7 @@ export class WorkSessionService {
   /**
    * Soft deletes a work session and removes the corresponding ActivityLog atomically.
    */
-  public static async deleteSession(userId: string, id: string) {
+  public static async deleteSession(userId: string, id: string, expectedVersion?: number) {
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -518,10 +536,11 @@ export class WorkSessionService {
       if (!session) {
         throw new Error('Work session not found.');
       }
+      assertExpectedVersion(session, expectedVersion);
 
       await tx.workSession.update({
         where: { id },
-        data: { deletedAt: new Date() }
+        data: { deletedAt: new Date(), version: { increment: 1 } }
       });
 
       const remainingSessions = await tx.workSession.findMany({
