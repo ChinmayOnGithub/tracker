@@ -49,10 +49,11 @@ function assertExpectedVersion(session: { version?: number }, expectedVersion?: 
 
 export interface WorkSessionUpdateInput {
   mode?: string;
+  loggingMode?: 'timer' | 'manual';
   durationMinutes?: number;
   status?: string;
-  inTime?: string;
-  outTime?: string;
+  inTime?: string | null;
+  outTime?: string | null;
   timeZone?: string;
 }
 
@@ -466,13 +467,19 @@ export class WorkSessionService {
       if (!session) throw new Error('Work session not found or unauthorized.');
       assertExpectedVersion(session, expectedVersion);
 
-      const data: { mode?: string; durationMinutes?: number; durationSeconds?: number; endedAt?: Date | null } = {};
+      const data: { mode?: string; loggingMode?: string; manualMinutes?: number; durationMinutes?: number; durationSeconds?: number; startedAt?: Date | null; endedAt?: Date | null } = {};
       if (updates.mode !== undefined) data.mode = updates.mode;
+      if (updates.loggingMode !== undefined) {
+        data.loggingMode = updates.loggingMode;
+        data.manualMinutes = updates.loggingMode === 'manual' ? (updates.durationMinutes ?? session.manualMinutes) : 0;
+      }
       if (updates.durationMinutes !== undefined) {
         data.durationMinutes = updates.durationMinutes;
         data.durationSeconds = updates.durationMinutes * 60;
+        if (updates.loggingMode === 'manual') data.manualMinutes = updates.durationMinutes;
+        else if (updates.loggingMode === 'timer') data.manualMinutes = 0;
       }
-      if (updates.inTime !== undefined || updates.outTime !== undefined) {
+      if ((updates.inTime !== undefined && updates.inTime !== null) || (updates.outTime !== undefined && updates.outTime !== null)) {
         if (session.status !== 'COMPLETED') {
           throw new WorkSessionConflictError('Finish the session before editing its in/out times.');
         }
@@ -485,6 +492,8 @@ export class WorkSessionService {
           throw new Error('Out time must be later than in time on the same date.');
         }
         const seconds = Math.floor((endAt.getTime() - startAt.getTime()) / 1000);
+        data.startedAt = startAt;
+        data.endedAt = endAt;
         data.durationSeconds = seconds;
         data.durationMinutes = Math.round(seconds / 60);
       }
@@ -519,13 +528,15 @@ export class WorkSessionService {
         note: `Updated work session: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${updated.mode.toUpperCase()})`,
         payload: {
           ...prevPayload,
+          loggingMode: updated.loggingMode,
+          manualHours: updated.loggingMode === 'manual' ? updated.manualMinutes / 60 : null,
           sessionState: updated.status.toLowerCase(),
           accumulatedSeconds: totalSeconds,
           hours,
           workSessionId: id,
           isWfh: updated.mode === 'wfh',
-          inTime: updates.inTime ?? prevPayload.inTime ?? null,
-          outTime: updates.outTime ?? prevPayload.outTime ?? null,
+          inTime: updates.inTime !== undefined ? updates.inTime : (prevPayload.inTime ?? null),
+          outTime: updates.outTime !== undefined ? updates.outTime : (prevPayload.outTime ?? null),
         },
       }, tx as TransactionalDbClient);
       return updated;

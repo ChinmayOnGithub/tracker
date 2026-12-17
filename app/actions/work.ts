@@ -102,6 +102,28 @@ export async function logManualWorkSessionAction(params: {
   }
 }
 
+export async function updateWorkSessionAction(
+  id: string,
+  updates: {
+    mode?: 'office' | 'wfh'
+    loggingMode?: 'timer' | 'manual'
+    durationMinutes?: number
+    inTime?: string | null
+    outTime?: string | null
+    timeZone?: string
+  },
+  expectedVersion?: number
+) {
+  try {
+    const user = await requireAuth()
+    const session = await WorkSessionService.updateSession(user.id, id, updates, expectedVersion)
+    return { success: true as const, session }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to update work session'
+    return { success: false as const, error: message }
+  }
+}
+
 export async function deleteWorkSessionAction(id: string, expectedVersion?: number) {
   try {
     const user = await requireAuth()
