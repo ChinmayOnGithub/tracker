@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "prisma generate && next build --webpack",
+    "build": "if [ \"$VERCEL_ENV\" = \"production\" ]; then prisma migrate deploy; fi && prisma generate && next build --webpack",
     "test": "bun test --concurrency 1 tests/ lib/services/",
     "start": "next start",
     "lint": "eslint",
