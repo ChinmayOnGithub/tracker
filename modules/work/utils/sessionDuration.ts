@@ -1,3 +1,5 @@
+import { addUTCDays, zonedDateTimeToUTC } from '@/lib/dateUtils'
+
 export interface WorkSessionDurationInput {
   date?: string
   status?: string | null
@@ -12,8 +14,6 @@ export interface WorkSessionDurationInput {
 }
 
 export type ReconciledWorkSessionStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED'
-
-import { addUTCDays, zonedDateTimeToUTC } from '@/lib/dateUtils'
 
 /** Resolve the next local midnight as a UTC instant, including DST transitions. */
 export function getWorkSessionDayBoundary(date: string, timeZone = 'UTC'): Date {
