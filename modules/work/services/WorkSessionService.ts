@@ -89,7 +89,7 @@ export class WorkSessionService {
 
       if (expiredSessions.length === 0) return { closedCount: 0, pausedSession: null }
 
-      let nextDayMode: 'office' | 'wfh' = expiredSessions[0].mode === 'wfh' ? 'wfh' : 'office'
+      const nextDayMode: 'office' | 'wfh' = expiredSessions[0].mode === 'wfh' ? 'wfh' : 'office'
       let workTemplateId: string | null = null
       let closedCount = 0
 
