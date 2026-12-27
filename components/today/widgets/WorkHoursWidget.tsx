@@ -168,7 +168,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const refreshFromServer = useCallback(async () => {
     const seq = ++summarySeqRef.current
     try {
-      const res = await getWorkSessionSummaryAction(todayStr)
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      const res = await getWorkSessionSummaryAction(todayStr, timeZone)
       if (!res.success || !res.summary || seq !== summarySeqRef.current) return
       const s = res.summary
       const receivedAtMs = Date.now()
@@ -466,7 +467,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setPendingAction('pause')
     try {
       if (activeWorkSessionId) {
-        const res = await pauseWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
+        const res = await pauseWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
         if (!res.success) {
           throw new Error(res.error || 'Failed to pause work session.')
         }
@@ -490,7 +491,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setPendingAction('resume')
     try {
       if (activeWorkSessionId) {
-        const res = await resumeWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
+        const res = await resumeWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
         if (!res.success) {
           throw new Error(res.error || 'Failed to resume work session.')
         }
