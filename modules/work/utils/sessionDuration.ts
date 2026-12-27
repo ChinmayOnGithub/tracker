@@ -58,7 +58,7 @@ export function reconcileWorkSessionState(ws: WorkSessionDurationInput): {
 export function getWorkSessionElapsedSeconds(
   ws: WorkSessionDurationInput,
   nowMs: number = Date.now(),
-  timeZone = 'UTC'
+  timeZone?: string
 ): number {
   const storedSeconds =
     typeof ws.durationSeconds === 'number' && ws.durationSeconds > 0
@@ -76,7 +76,7 @@ export function getWorkSessionElapsedSeconds(
   }
 
   // Never let an active timer accrue beyond the local calendar day it belongs to.
-  const dayEndMs = ws.date ? getWorkSessionDayBoundary(ws.date, timeZone).getTime() : nowMs
+  const dayEndMs = ws.date && timeZone ? getWorkSessionDayBoundary(ws.date, timeZone).getTime() : nowMs
   const effectiveEndMs = Math.min(nowMs, dayEndMs)
   const liveSeconds = Math.max(0, Math.floor((effectiveEndMs - startMs) / 1000))
   return Math.max(0, storedSeconds) + liveSeconds
@@ -85,7 +85,7 @@ export function getWorkSessionElapsedSeconds(
 export function getWorkedHoursByDate<T extends WorkSessionDurationInput & { date: string }>(
   sessions: T[],
   nowMs: number = Date.now(),
-  timeZone = 'UTC'
+  timeZone?: string
 ): Map<string, number> {
   const secondsByDate = new Map<string, number>()
   for (const session of sessions) {
