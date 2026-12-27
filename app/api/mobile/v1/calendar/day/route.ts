@@ -11,12 +11,13 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url)
     const date = searchParams.get('date') // e.g. "2026-10-01"
+    const timezone = searchParams.get('timezone') || undefined
 
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return apiError('VALIDATION_ERROR', 'Valid date in YYYY-MM-DD format is required', 400)
     }
 
-    const dayData = await CalendarAggregationService.getDayView(user.id, date)
+    const dayData = await CalendarAggregationService.getDayView(user.id, date, timezone)
 
     return apiSuccess({ day: dayData })
   } catch (error) {

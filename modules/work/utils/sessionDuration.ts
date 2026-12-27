@@ -1,3 +1,5 @@
+import { addUTCDays, zonedDateTimeToUTC } from '@/lib/dateUtils'
+
 export interface WorkSessionDurationInput {
   date?: string
   status?: string | null
@@ -12,6 +14,11 @@ export interface WorkSessionDurationInput {
 }
 
 export type ReconciledWorkSessionStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED'
+
+/** Resolve the next local midnight as a UTC instant, including DST transitions. */
+export function getWorkSessionDayBoundary(date: string, timeZone = 'UTC'): Date {
+  return zonedDateTimeToUTC(addUTCDays(date, 1), '00:00', timeZone)
+}
 
 export function reconcileWorkSessionState(ws: WorkSessionDurationInput): {
   status: ReconciledWorkSessionStatus
@@ -50,7 +57,8 @@ export function reconcileWorkSessionState(ws: WorkSessionDurationInput): {
 
 export function getWorkSessionElapsedSeconds(
   ws: WorkSessionDurationInput,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  timeZone?: string
 ): number {
   const storedSeconds =
     typeof ws.durationSeconds === 'number' && ws.durationSeconds > 0
@@ -67,18 +75,22 @@ export function getWorkSessionElapsedSeconds(
     return Math.max(0, storedSeconds)
   }
 
-  const liveSeconds = Math.max(0, Math.floor((nowMs - startMs) / 1000))
+  // Never let an active timer accrue beyond the local calendar day it belongs to.
+  const dayEndMs = ws.date && timeZone ? getWorkSessionDayBoundary(ws.date, timeZone).getTime() : nowMs
+  const effectiveEndMs = Math.min(nowMs, dayEndMs)
+  const liveSeconds = Math.max(0, Math.floor((effectiveEndMs - startMs) / 1000))
   return Math.max(0, storedSeconds) + liveSeconds
 }
 
 export function getWorkedHoursByDate<T extends WorkSessionDurationInput & { date: string }>(
   sessions: T[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  timeZone?: string
 ): Map<string, number> {
   const secondsByDate = new Map<string, number>()
   for (const session of sessions) {
     const prev = secondsByDate.get(session.date) ?? 0
-    secondsByDate.set(session.date, prev + getWorkSessionElapsedSeconds(session, nowMs))
+    secondsByDate.set(session.date, prev + getWorkSessionElapsedSeconds(session, nowMs, timeZone))
   }
 
   const hoursByDate = new Map<string, number>()

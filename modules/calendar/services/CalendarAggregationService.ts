@@ -102,7 +102,7 @@ export class CalendarAggregationService {
         include: { activityLog: { select: { payload: true } } },
       }),
     ])
-    const workedHoursByDate = getWorkedHoursByDate(workSessions)
+    const workedHoursByDate = getWorkedHoursByDate(workSessions, Date.now(), timezone)
 
     // Helper map to quickly find things by date string "YYYY-MM-DD"
     const daysCount = new Date(year, month, 0).getDate()
@@ -232,7 +232,7 @@ export class CalendarAggregationService {
         include: { activityLog: { select: { payload: true } } },
       }),
     ])
-    const workedHoursByDate = getWorkedHoursByDate(workSessions)
+    const workedHoursByDate = getWorkedHoursByDate(workSessions, Date.now(), timezone)
 
     const days: CalendarWeekDayDTO[] = []
 
@@ -300,7 +300,8 @@ export class CalendarAggregationService {
    */
   static async getDayView(
     userId: string,
-    dateStr: string
+    dateStr: string,
+    timezone?: string
   ): Promise<CalendarDayDTO> {
     const dayStart = new Date(`${dateStr}T00:00:00.000Z`)
     const dayEnd = new Date(`${dateStr}T23:59:59.999Z`)
@@ -355,7 +356,7 @@ export class CalendarAggregationService {
       }),
     ])
     const workLog = workTemplate ? dayLogs.find(l => l.activityId === workTemplate.id) : null
-    const dayWorkedHoursMap = getWorkedHoursByDate(dayWorkSessions)
+    const dayWorkedHoursMap = getWorkedHoursByDate(dayWorkSessions, Date.now(), timezone)
     const sessionDayHours = dayWorkedHoursMap.get(dateStr)
     const dayWorkedHours = sessionDayHours !== undefined ? sessionDayHours : (workLog ? (workLog.amount ?? 0) : 0)
 

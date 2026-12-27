@@ -168,15 +168,16 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const refreshFromServer = useCallback(async () => {
     const seq = ++summarySeqRef.current
     try {
-      const res = await getWorkSessionSummaryAction(todayStr)
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      const res = await getWorkSessionSummaryAction(todayStr, timeZone)
       if (!res.success || !res.summary || seq !== summarySeqRef.current) return
       const s = res.summary
       const receivedAtMs = Date.now()
 
-      const primary =
-        (s.activeSession?.date === todayStr ? s.activeSession : null) ||
-        s.sessionForDate ||
-        null
+      // A rollover may happen while this dashboard is still open and its
+      // initial todayStr prop is stale. The canonical active/paused session
+      // must win so the new day's PAUSED session is shown immediately.
+      const primary = s.activeSession || s.sessionForDate || null
 
       setActiveWorkSessionId(primary?.id ?? null)
       setActiveWorkSessionVersion(primary?.version ?? null)
@@ -465,16 +466,21 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setIsLoggingWork(true)
     setPendingAction('pause')
     try {
-      if (activeWorkSessionId) {
-        const res = await pauseWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
-        if (!res.success) {
-          throw new Error(res.error || 'Failed to pause work session.')
-        }
+      if (!activeWorkSessionId || activeWorkSessionVersion === null) {
         await refreshFromServer()
-      } else {
-        await handleSaveWorkPresence({ ...formState, sessionState: 'paused', currentSegmentStartedAt: null }, 'pause')
+        throw new Error('The work session could not be verified. The latest state was refreshed; please try Pause again.')
       }
+      const res = await pauseWorkSessionAction(
+        activeWorkSessionId,
+        activeWorkSessionVersion,
+        Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      )
+      if (!res.success) {
+        throw new Error(res.error || 'Failed to pause work session.')
+      }
+      await refreshFromServer()
     } catch (err) {
+      void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to pause work session.')
     } finally {
       setIsLoggingWork(false)
@@ -489,16 +495,21 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setIsLoggingWork(true)
     setPendingAction('resume')
     try {
-      if (activeWorkSessionId) {
-        const res = await resumeWorkSessionAction(activeWorkSessionId, activeWorkSessionVersion ?? undefined)
-        if (!res.success) {
-          throw new Error(res.error || 'Failed to resume work session.')
-        }
+      if (!activeWorkSessionId || activeWorkSessionVersion === null) {
         await refreshFromServer()
-      } else {
-        await handleSaveWorkPresence({ ...formState, sessionState: 'running', currentSegmentStartedAt: new Date().toISOString() }, 'resume')
+        throw new Error('The work session could not be verified. The latest state was refreshed; please try Resume again.')
       }
+      const res = await resumeWorkSessionAction(
+        activeWorkSessionId,
+        activeWorkSessionVersion,
+        Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      )
+      if (!res.success) {
+        throw new Error(res.error || 'Failed to resume work session.')
+      }
+      await refreshFromServer()
     } catch (err) {
+      void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to resume work session.')
     } finally {
       setIsLoggingWork(false)
@@ -529,6 +540,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     }
 
     setValidationError(null)
+    setIsLoggingWork(true)
+    setPendingAction('finish')
     setNowTimestamp(finishedAtMs)
     setFormState({
       ...previousState,
@@ -540,30 +553,24 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     setServerSnapshot(prev => ({ ...prev, baseElapsedSeconds: finalElapsedSeconds, receivedAtMs: finishedAtMs }))
 
     try {
-      if (activeWorkSessionId) {
-        setIsLoggingWork(true)
-        setPendingAction('finish')
-        const res = await finishWorkSessionAction(
-          activeWorkSessionId,
-          activeWorkSessionVersion ?? undefined,
-          Intl.DateTimeFormat().resolvedOptions().timeZone,
-          finishedAtIso
-        )
-        if (!res.success) {
-          throw new Error(res.error || 'Failed to finish work session.')
-        }
-        // Refresh totals in the background; never keep the timer running or block the UI on it.
-        void refreshFromServer()
-      } else {
-        const saved = await handleSaveWorkPresence({
-          ...previousState,
-          sessionState: 'completed',
-          accumulatedSeconds: finalElapsedSeconds,
-          outTime,
-          currentSegmentStartedAt: null,
-        }, 'finish')
-        if (saved === false) throw new Error('Failed to finish work session.')
+      if (!activeWorkSessionId || activeWorkSessionVersion === null) {
+        await refreshFromServer()
+        throw new Error('The work session could not be verified. The latest state was refreshed; please try Finish again.')
       }
+
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      const res = await finishWorkSessionAction(
+        activeWorkSessionId,
+        activeWorkSessionVersion,
+        timeZone,
+        finishedAtIso
+      )
+      if (!res.success) {
+        throw new Error(res.error || 'Failed to finish work session.')
+      }
+
+      // The server has committed both WorkSession and ActivityLog. Refresh totals in the background.
+      void refreshFromServer()
     } catch (err) {
       // Restore the active state on failure; a failed request must not look completed.
       setFormState(previousState)

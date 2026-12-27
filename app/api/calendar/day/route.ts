@@ -11,12 +11,13 @@ export async function GET(req: NextRequest) {
 
     const { searchParams = new URL(req.url).searchParams } = new URL(req.url)
     const date = searchParams.get('date')
+    const timezone = searchParams.get('timezone') || undefined
 
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return NextResponse.json({ error: 'Missing or invalid date format (YYYY-MM-DD)' }, { status: 400 })
     }
 
-    const data = await CalendarAggregationService.getDayView(user.id, date)
+    const data = await CalendarAggregationService.getDayView(user.id, date, timezone)
     return NextResponse.json({ success: true, data })
   } catch (error) {
     console.error('Failed to get calendar day view:', error)
