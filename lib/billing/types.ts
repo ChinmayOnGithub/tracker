@@ -161,6 +161,14 @@ export interface ProviderSubscription {
   currentEnd: Date | null
   planId: string
   chargeAt?: Date | null
+  startAt?: Date | null
+  endAt?: Date | null
+  paidCount?: number | null
+  remainingCount?: number | null
+  totalCount?: number | null
+  paymentMethod?: string | null
+  shortUrl?: string | null
+  customerId?: string | null
   cancelAtPeriodEnd?: boolean
 }
 

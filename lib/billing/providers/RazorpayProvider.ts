@@ -327,7 +327,16 @@ export class RazorpayProvider implements IBillingProvider {
         currentStart: sub.current_start ? new Date(sub.current_start * 1000) : null,
         currentEnd: sub.current_end ? new Date(sub.current_end * 1000) : null,
         planId: sub.plan_id,
-        chargeAt: sub.charge_at ? new Date(sub.charge_at * 1000) : null
+        chargeAt: sub.charge_at ? new Date(sub.charge_at * 1000) : null,
+        startAt: sub.start_at ? new Date(sub.start_at * 1000) : null,
+        endAt: sub.end_at ? new Date(sub.end_at * 1000) : null,
+        paidCount: typeof sub.paid_count === 'number' ? sub.paid_count : null,
+        remainingCount: typeof sub.remaining_count === 'number' ? sub.remaining_count : null,
+        totalCount: typeof sub.total_count === 'number' ? sub.total_count : null,
+        paymentMethod: typeof sub.payment_method === 'string' ? sub.payment_method : null,
+        shortUrl: typeof sub.short_url === 'string' ? sub.short_url : null,
+        customerId: typeof sub.customer_id === 'string' ? sub.customer_id : null,
+        cancelAtPeriodEnd: Boolean(sub.end_at && sub.status === 'cancelled'),
       }
     } catch (err: unknown) {
       const message = extractErrorMessage(err)
