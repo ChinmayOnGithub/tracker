@@ -434,6 +434,7 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null }
       });
+      if (!log) throw new Error('Work session activity log is missing; refusing a partial pause.');
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const hours = parseFloat((totalSeconds / 3600).toFixed(2));
@@ -507,6 +508,7 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null }
       });
+      if (!log) throw new Error('Work session activity log is missing; refusing a partial resume.');
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const currentAccumulated = (session.durationSeconds && session.durationSeconds > 0)
@@ -597,6 +599,7 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null }
       });
+      if (!log) throw new Error('Work session activity log is missing; refusing a partial finish.');
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const outTime = utcToZonedDateTime(now, timeZone).timeStr;
