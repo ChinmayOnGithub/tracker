@@ -679,10 +679,29 @@ export class WorkSessionService {
           throw new Error('Out time must be later than in time on the same date.');
         }
         const seconds = Math.floor((endAt.getTime() - startAt.getTime()) / 1000);
+        if (seconds <= 0 || seconds > 86400) {
+          throw new Error('Session duration must be between 0 and 24 hours.');
+        }
         data.startedAt = startAt;
         data.endedAt = endAt;
         data.durationSeconds = seconds;
         data.durationMinutes = Math.round(seconds / 60);
+      }
+      if (updates.durationMinutes !== undefined && (updates.durationMinutes < 0 || updates.durationMinutes > 1440)) {
+        throw new Error('Session duration cannot exceed 24 hours.');
+      }
+      if (data.durationSeconds !== undefined || updates.durationMinutes !== undefined) {
+        const proposedSeconds = data.durationSeconds ?? (updates.durationMinutes! * 60);
+        const daySessions = await tx.workSession.findMany({
+          where: { userId, date: session.date, deletedAt: null, id: { not: session.id } },
+        });
+        const existingSeconds = daySessions.reduce(
+          (sum, item) => sum + (item.durationSeconds > 0 ? item.durationSeconds : item.durationMinutes * 60),
+          0
+        );
+        if (existingSeconds + proposedSeconds > 86400) {
+          throw new Error('Total work duration for a single day cannot exceed 24 hours.');
+        }
       }
       if (updates.status !== undefined) {
         throw new Error('Use the dedicated pause, resume, or finish action to change session status.');
@@ -744,10 +763,23 @@ export class WorkSessionService {
     mode: 'office' | 'wfh';
     durationMinutes: number;
   }) {
+    if (!Number.isFinite(params.durationMinutes) || params.durationMinutes <= 0 || params.durationMinutes > 1440) {
+      throw new Error('Manual work duration must be between 1 minute and 24 hours.');
+    }
     // Atomically create session + ActivityLog; set status=COMPLETED immediately (#P0, #P1)
     return await db.$transaction(async (tx) => {
       // Manual inserts share the same user-level serialization boundary as timer sessions.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${params.userId}))`;
+      const daySessions = await tx.workSession.findMany({
+        where: { userId: params.userId, date: params.date, deletedAt: null },
+      });
+      const existingMinutes = daySessions.reduce(
+        (sum, item) => sum + (item.durationSeconds > 0 ? Math.round(item.durationSeconds / 60) : item.durationMinutes),
+        0
+      );
+      if (existingMinutes + params.durationMinutes > 1440) {
+        throw new Error('Total work duration for a single day cannot exceed 24 hours.');
+      }
       if (params.id) {
         const priorRequest = await tx.workSession.findFirst({ where: { id: params.id, userId: params.userId, deletedAt: null } });
         if (priorRequest) {

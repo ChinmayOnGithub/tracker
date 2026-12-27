@@ -15,6 +15,8 @@ const dateInTimeZone = (timeZone: string) => {
   return `${values.year}-${values.month}-${values.day}`
 }
 
+const MAX_DAY_MINUTES = 24 * 60
+
 const startOrManualSchema = z.object({
   id: z.string().uuid(),
   action: z.enum(['start', 'manual']),
@@ -22,14 +24,14 @@ const startOrManualSchema = z.object({
   mode: z.enum(['office', 'wfh']).default('office'),
   inTime: z.string().optional(),
   timeZone: z.string().refine(validTimeZone, 'timeZone must be a valid IANA timezone').optional(),
-  durationMinutes: z.number().int().min(1).optional(),
+  durationMinutes: z.number().int().min(1).max(MAX_DAY_MINUTES).optional(),
 })
 
 const patchSchema = z.object({
   id: z.string().min(1, 'Session ID is required'),
   action: z.enum(['pause', 'resume', 'finish', 'update']),
   mode: z.enum(['office', 'wfh']).optional(),
-  durationMinutes: z.number().int().min(0).optional(),
+  durationMinutes: z.number().int().min(0).max(MAX_DAY_MINUTES).optional(),
   inTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   expectedVersion: z.number().int().min(1),
@@ -114,6 +116,14 @@ export async function POST(request: Request) {
     console.error('[MobileWorkSession POST] Internal error:', error)
     const message = error instanceof Error ? error.message : 'Failed to create work session'
     if (error instanceof WorkSessionConflictError) return apiError('CONFLICT', message, 409)
+    if (
+      message.includes('24 hours') ||
+      message.includes('Out time must be later') ||
+      message.includes('same date') ||
+      message.includes('Invalid')
+    ) {
+      return apiError('VALIDATION_ERROR', message, 400)
+    }
     return apiError('INTERNAL_ERROR', message, 500)
   }
 }
@@ -165,6 +175,14 @@ export async function PATCH(request: Request) {
     console.error('[MobileWorkSession PATCH] Internal error:', error)
     const message = error instanceof Error ? error.message : 'Failed to update work session'
     if (error instanceof WorkSessionConflictError) return apiError('CONFLICT', message, 409)
+    if (
+      message.includes('24 hours') ||
+      message.includes('Out time must be later') ||
+      message.includes('same date') ||
+      message.includes('Invalid')
+    ) {
+      return apiError('VALIDATION_ERROR', message, 400)
+    }
     return apiError('INTERNAL_ERROR', message, 500)
   }
 }
@@ -193,6 +211,14 @@ export async function DELETE(request: Request) {
     console.error('[MobileWorkSession DELETE] Internal error:', error)
     const message = error instanceof Error ? error.message : 'Failed to delete work session'
     if (error instanceof WorkSessionConflictError) return apiError('CONFLICT', message, 409)
+    if (
+      message.includes('24 hours') ||
+      message.includes('Out time must be later') ||
+      message.includes('same date') ||
+      message.includes('Invalid')
+    ) {
+      return apiError('VALIDATION_ERROR', message, 400)
+    }
     return apiError('INTERNAL_ERROR', message, 500)
   }
 }
