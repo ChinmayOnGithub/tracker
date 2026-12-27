@@ -228,10 +228,6 @@ export class WorkSessionService {
   ) {
     await this.reconcileMidnightRollover(userId, timeZone || 'UTC');
     const now = new Date();
-    const localToday = utcToZonedDateTime(now, timeZone || 'UTC').dateStr;
-    if (date !== localToday) {
-      throw new Error('The local date has changed. Refresh the work tracker before starting a new session.');
-    }
     // Work-session dates and times are user wall-clock values. Always convert them
     // with the browser/device IANA timezone; Vercel commonly runs in UTC.
     const effectiveStart = requestedStartTime
@@ -262,6 +258,11 @@ export class WorkSessionService {
           }
           return priorRequest;
         }
+      }
+
+      const localToday = utcToZonedDateTime(now, timeZone || 'UTC').dateStr;
+      if (date !== localToday) {
+        throw new Error('The local date has changed. Refresh the work tracker before starting a new session.');
       }
 
       // 2. Re-check if there is already an active or paused session under the lock
