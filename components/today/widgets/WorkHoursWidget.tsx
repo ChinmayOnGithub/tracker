@@ -480,6 +480,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       }
       await refreshFromServer()
     } catch (err) {
+      void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to pause work session.')
     } finally {
       setIsLoggingWork(false)
@@ -508,6 +509,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       }
       await refreshFromServer()
     } catch (err) {
+      void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to resume work session.')
     } finally {
       setIsLoggingWork(false)
