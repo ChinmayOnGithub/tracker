@@ -715,6 +715,32 @@ export class WorkSessionService {
           return priorRequest;
         }
       }
+      // A generated midnight placeholder is only a prompt to resume a timer.
+      // If the user chooses a manual entry instead, soft-delete that empty
+      // placeholder and its linked log so it cannot hide the manual record.
+      const rolloverPlaceholder = await tx.workSession.findFirst({
+        where: {
+          userId: params.userId,
+          date: params.date,
+          status: 'PAUSED',
+          loggingMode: 'timer',
+          deletedAt: null,
+        },
+        include: { activityLog: { select: { payload: true } } },
+      })
+      const placeholderPayload = rolloverPlaceholder?.activityLog?.payload as Record<string, unknown> | null
+      if (rolloverPlaceholder && placeholderPayload?.midnightRollover === true) {
+        const deletedAt = new Date()
+        await tx.workSession.update({
+          where: { id: rolloverPlaceholder.id },
+          data: { deletedAt, version: { increment: 1 } },
+        })
+        await tx.activityLog.updateMany({
+          where: { workSessionId: rolloverPlaceholder.id, userId: params.userId, deletedAt: null },
+          data: { deletedAt, version: { increment: 1 } },
+        })
+      }
+
       const session = await tx.workSession.create({
         data: {
           id: params.id || undefined,
