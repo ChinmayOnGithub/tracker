@@ -699,33 +699,37 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null },
       });
-      if (!log) throw new Error('Work session activity log is missing; refusing a partial update.');
 
-      const prevPayload = (log.payload || {}) as Record<string, unknown>;
-      const totalSeconds = getWorkSessionElapsedSeconds(updated);
-      const hours = parseFloat((totalSeconds / 3600).toFixed(2));
-      await ActivityService.logActivity({
-        id: log.id,
-        userId,
-        templateId: log.activityId,
-        date: session.date,
-        status: updated.mode === 'office' ? 'done' : 'wfh',
-        workSessionId: id,
-        amount: hours,
-        note: `Updated work session: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${updated.mode.toUpperCase()})`,
-        payload: {
-          ...prevPayload,
-          loggingMode: updated.loggingMode,
-          manualHours: updated.loggingMode === 'manual' ? updated.manualMinutes / 60 : null,
-          sessionState: updated.status.toLowerCase(),
-          accumulatedSeconds: totalSeconds,
-          hours,
+      // Work Tracker keeps a legacy daily ActivityLog projection, which may
+      // point only to the latest session for a date. WorkSession remains the
+      // canonical record, so an older same-day session must still be editable.
+      if (log) {
+        const prevPayload = (log.payload || {}) as Record<string, unknown>;
+        const totalSeconds = getWorkSessionElapsedSeconds(updated);
+        const hours = parseFloat((totalSeconds / 3600).toFixed(2));
+        await ActivityService.logActivity({
+          id: log.id,
+          userId,
+          templateId: log.activityId,
+          date: session.date,
+          status: updated.mode === 'office' ? 'done' : 'wfh',
           workSessionId: id,
-          isWfh: updated.mode === 'wfh',
-          inTime: updates.inTime !== undefined ? updates.inTime : (prevPayload.inTime ?? null),
-          outTime: updates.outTime !== undefined ? updates.outTime : (prevPayload.outTime ?? null),
-        },
-      }, tx as TransactionalDbClient);
+          amount: hours,
+          note: `Updated work session: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${updated.mode.toUpperCase()})`,
+          payload: {
+            ...prevPayload,
+            loggingMode: updated.loggingMode,
+            manualHours: updated.loggingMode === 'manual' ? updated.manualMinutes / 60 : null,
+            sessionState: updated.status.toLowerCase(),
+            accumulatedSeconds: totalSeconds,
+            hours,
+            workSessionId: id,
+            isWfh: updated.mode === 'wfh',
+            inTime: updates.inTime !== undefined ? updates.inTime : (prevPayload.inTime ?? null),
+            outTime: updates.outTime !== undefined ? updates.outTime : (prevPayload.outTime ?? null),
+          },
+        }, tx as TransactionalDbClient);
+      }
       return updated;
     });
   }
