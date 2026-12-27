@@ -22,7 +22,8 @@ const startOrManualSchema = z.object({
   action: z.enum(['start', 'manual']),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
   mode: z.enum(['office', 'wfh']).default('office'),
-  inTime: z.string().optional(),
+  inTime: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/).optional(),
+  outTime: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/).optional(),
   timeZone: z.string().refine(validTimeZone, 'timeZone must be a valid IANA timezone').optional(),
   durationMinutes: z.number().int().min(1).max(MAX_DAY_MINUTES).optional(),
 })
@@ -84,14 +85,18 @@ export async function POST(request: Request) {
       )
     }
 
-    const { id, action, date, mode, inTime, timeZone, durationMinutes } = parsed.data
+    const { id, action, date, mode, inTime, outTime, timeZone, durationMinutes } = parsed.data
     if (action === 'start' && inTime && !timeZone) {
       return apiError('VALIDATION_ERROR', 'timeZone is required for a backdated start time', 400)
     }
 
     if (action === 'manual') {
-      if (durationMinutes === undefined) {
-        return apiError('VALIDATION_ERROR', 'durationMinutes is required for manual sessions', 400)
+      const hasTimeRange = Boolean(inTime || outTime)
+      if (hasTimeRange && (!inTime || !outTime || !timeZone)) {
+        return apiError('VALIDATION_ERROR', 'Both inTime and outTime plus a valid timeZone are required for manual time-range entries', 400)
+      }
+      if (!hasTimeRange && durationMinutes === undefined) {
+        return apiError('VALIDATION_ERROR', 'Provide either durationMinutes or both inTime and outTime', 400)
       }
       const session = await WorkSessionService.createManualSession({
         id,
@@ -99,6 +104,9 @@ export async function POST(request: Request) {
         date,
         mode,
         durationMinutes,
+        inTime,
+        outTime,
+        timeZone,
       })
       return apiSuccess({ session })
     }
