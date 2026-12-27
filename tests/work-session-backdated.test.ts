@@ -219,16 +219,19 @@ describe('Issue #35: Backdated Work-Session Start Time & Timer Anchor', () => {
         return Promise.resolve({} as unknown as ActivityLog)
       }) as unknown as typeof ActivityService.logActivity
 
-      // Start session with backdated start time: 09:00
-      const session = await WorkSessionService.startSession(userId, workDate, 'office', undefined, '09:00')
+      // Use a start time one hour before now so this remains a valid
+      // backdated-start test regardless of when CI runs.
+      const requestedStart = new Date(Date.now() - 60 * 60 * 1000)
+      requestedStart.setUTCSeconds(0, 0)
+      const requestedStartTime = `${String(requestedStart.getUTCHours()).padStart(2, '0')}:${String(requestedStart.getUTCMinutes()).padStart(2, '0')}`
+      const session = await WorkSessionService.startSession(userId, workDate, 'office', undefined, requestedStartTime, 'UTC')
 
       expect(session).toBeDefined()
       expect(createdSessionData).toBeDefined()
       const sessionData = createdSessionData as { startedAt: Date; loggingMode: string; date: string }
       expect(sessionData.loggingMode).toBe('timer')
       expect(sessionData.date).toBe(workDate)
-      expect(sessionData.startedAt.getHours()).toBe(9)
-      expect(sessionData.startedAt.getMinutes()).toBe(0)
+      expect(sessionData.startedAt.toISOString()).toBe(requestedStart.toISOString())
 
       expect(loggedActivityData).toBeDefined()
       const actData = loggedActivityData as {
@@ -239,10 +242,8 @@ describe('Issue #35: Backdated Work-Session Start Time & Timer Anchor', () => {
         }
       }
       expect(actData.payload.sessionState).toBe('running')
-      expect(actData.payload.inTime).toBe('09:00')
-      const segDate = new Date(actData.payload.currentSegmentStartedAt)
-      expect(segDate.getHours()).toBe(9)
-      expect(segDate.getMinutes()).toBe(0)
+      expect(actData.payload.inTime).toBe(requestedStartTime)
+      expect(actData.payload.currentSegmentStartedAt).toBe(requestedStart.toISOString())
     })
 
     it('WorkSessionService.startSession defaults to now when requestedStartTime is omitted', async () => {
