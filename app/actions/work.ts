@@ -4,10 +4,10 @@ import { revalidatePath } from 'next/cache'
 import { requireAuth } from '@/lib/auth-guards'
 import { WorkSessionService } from '@/modules/work/services/WorkSessionService'
 
-export async function getWorkSessionSummaryAction(date: string) {
+export async function getWorkSessionSummaryAction(date: string, timeZone = 'UTC') {
   try {
     const user = await requireAuth()
-    const summary = await WorkSessionService.getSessionSummary(user.id, date)
+    const summary = await WorkSessionService.getSessionSummary(user.id, date, undefined, undefined, timeZone)
     return { success: true as const, summary }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to load work summary'
@@ -40,10 +40,10 @@ export async function startWorkSessionAction(params: {
   }
 }
 
-export async function pauseWorkSessionAction(id: string, expectedVersion?: number) {
+export async function pauseWorkSessionAction(id: string, expectedVersion?: number, timeZone = 'UTC') {
   try {
     const user = await requireAuth()
-    const session = await WorkSessionService.pauseSession(user.id, id, expectedVersion)
+    const session = await WorkSessionService.pauseSession(user.id, id, expectedVersion, timeZone)
     revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
@@ -52,10 +52,10 @@ export async function pauseWorkSessionAction(id: string, expectedVersion?: numbe
   }
 }
 
-export async function resumeWorkSessionAction(id: string, expectedVersion?: number) {
+export async function resumeWorkSessionAction(id: string, expectedVersion?: number, timeZone = 'UTC') {
   try {
     const user = await requireAuth()
-    const session = await WorkSessionService.resumeSession(user.id, id, expectedVersion)
+    const session = await WorkSessionService.resumeSession(user.id, id, expectedVersion, timeZone)
     revalidatePath('/')
     return { success: true as const, session }
   } catch (error) {
