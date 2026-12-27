@@ -232,7 +232,7 @@ export class CalendarAggregationService {
         include: { activityLog: { select: { payload: true } } },
       }),
     ])
-    const workedHoursByDate = getWorkedHoursByDate(workSessions)
+    const workedHoursByDate = getWorkedHoursByDate(workSessions, Date.now(), timezone)
 
     const days: CalendarWeekDayDTO[] = []
 
