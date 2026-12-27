@@ -70,6 +70,18 @@ export class WorkSessionService {
     now = new Date(),
   ) {
     const today = utcToZonedDateTime(now, timeZone).dateStr
+    const hasExpiredSession = await db.workSession.findFirst({
+      where: {
+        userId,
+        date: { lt: today },
+        status: { in: ['ACTIVE', 'PAUSED'] },
+        loggingMode: 'timer',
+        endedAt: null,
+        deletedAt: null,
+      },
+      select: { id: true },
+    })
+    if (!hasExpiredSession) return { closedCount: 0, pausedSession: null }
 
     return db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`
@@ -216,6 +228,10 @@ export class WorkSessionService {
   ) {
     await this.reconcileMidnightRollover(userId, timeZone || 'UTC');
     const now = new Date();
+    const localToday = utcToZonedDateTime(now, timeZone || 'UTC').dateStr;
+    if (date !== localToday) {
+      throw new Error('The local date has changed. Refresh the work tracker before starting a new session.');
+    }
     // Work-session dates and times are user wall-clock values. Always convert them
     // with the browser/device IANA timezone; Vercel commonly runs in UTC.
     const effectiveStart = requestedStartTime
