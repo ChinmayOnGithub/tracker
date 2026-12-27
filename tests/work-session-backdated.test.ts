@@ -8,7 +8,7 @@ import { ActivityLog, ActivityTemplate } from '@prisma/client'
 
 describe('Issue #35: Backdated Work-Session Start Time & Timer Anchor', () => {
   const userId = 'test-user-35'
-  const workDate = '2026-09-16'
+  const workDate = new Date().toISOString().slice(0, 10)
 
   describe('createLocalDateTime Canonical Helper', () => {
     it('constructs a local Date object from YYYY-MM-DD and HH:mm', () => {
