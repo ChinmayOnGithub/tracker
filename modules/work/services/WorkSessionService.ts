@@ -407,6 +407,10 @@ export class WorkSessionService {
       }
 
       const now = new Date();
+      const localToday = utcToZonedDateTime(now, timeZone).dateStr;
+      if (session.date !== localToday) {
+        throw new WorkSessionConflictError('This session crossed local midnight. Refresh the tracker; the previous day will be closed automatically.');
+      }
       const started = session.startedAt ? new Date(session.startedAt) : now;
       const segmentMs = Math.max(0, now.getTime() - started.getTime());
       const segmentSeconds = Math.max(0, Math.floor(segmentMs / 1000));
@@ -486,6 +490,10 @@ export class WorkSessionService {
       }
 
       const now = new Date();
+      const localToday = utcToZonedDateTime(now, timeZone).dateStr;
+      if (session.date !== localToday) {
+        throw new WorkSessionConflictError('This session crossed local midnight. Refresh the tracker; the previous day will be closed automatically.');
+      }
       const updatedSession = await tx.workSession.update({
         where: { id },
         data: {
