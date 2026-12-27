@@ -184,7 +184,7 @@ export const DayLogsModal: React.FC<DayLogsModalProps> = ({
     const requestedUser = activeUserIdRef.current
     try {
       setIsDtoLoading(true)
-      const res = await fetch(`/api/calendar/day?date=${dateStr}`)
+      const res = await fetch(`/api/calendar/day?date=${dateStr}&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}`)
       const json = await res.json()
       if (activeUserIdRef.current === requestedUser && json.success) {
         dayDtoCache[activeKey] = json.data
