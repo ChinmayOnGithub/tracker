@@ -91,6 +91,9 @@ export async function POST(request: Request) {
     }
 
     if (action === 'manual') {
+      if (date > dateInTimeZone(timeZone || 'UTC')) {
+        return apiError('VALIDATION_ERROR', 'Manual work entries cannot be added for a future date.', 400)
+      }
       const hasTimeRange = Boolean(inTime || outTime)
       if (hasTimeRange && (!inTime || !outTime || !timeZone)) {
         return apiError('VALIDATION_ERROR', 'Both inTime and outTime plus a valid timeZone are required for manual time-range entries', 400)
