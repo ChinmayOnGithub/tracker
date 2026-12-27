@@ -1,8 +1,9 @@
 import { db } from '@/lib/db';
 import { ActivityService, type TransactionalDbClient } from '@/lib/services/ActivityService';
-import { addUTCDays, createLocalDateTime, utcToZonedDateTime, zonedDateTimeToUTC } from '@/lib/dateUtils';
+import { createLocalDateTime, utcToZonedDateTime } from '@/lib/dateUtils';
 import { getWeekDates } from '@/lib/recurrence';
 import {
+  getWorkSessionDayBoundary,
   getWorkSessionElapsedSeconds,
   reconcileWorkSessionState,
   type WorkSessionDurationInput,
@@ -92,7 +93,7 @@ export class WorkSessionService {
       let closedCount = 0
 
       for (const session of expiredSessions) {
-        const boundary = zonedDateTimeToUTC(addUTCDays(session.date, 1), '00:00', timeZone)
+        const boundary = getWorkSessionDayBoundary(session.date, timeZone)
         const storedSeconds = session.durationSeconds > 0
           ? session.durationSeconds
           : session.durationMinutes * 60
