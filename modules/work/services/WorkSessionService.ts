@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { ActivityService, type TransactionalDbClient } from '@/lib/services/ActivityService';
-import { createLocalDateTime, utcToZonedDateTime } from '@/lib/dateUtils';
+import { addUTCDays, createLocalDateTime, utcToZonedDateTime, zonedDateTimeToUTC } from '@/lib/dateUtils';
 import { getWeekDates } from '@/lib/recurrence';
 import {
   getWorkSessionElapsedSeconds,
@@ -23,7 +23,7 @@ function formatSessionWithServerState<
   },
 >(ws: T, nowMs: number) {
   const reconciled = reconcileWorkSessionState(ws);
-  const elapsedSeconds = getWorkSessionElapsedSeconds(ws, nowMs);
+  const elapsedSeconds = getWorkSessionElapsedSeconds(ws, nowMs, timeZone);
   const activityPayload = (ws.activityLog as { payload?: Record<string, unknown> } | undefined)?.payload;
   const { activityLog: _activityLog, ...rest } = ws;
   return {
@@ -59,6 +59,149 @@ export interface WorkSessionUpdateInput {
 
 export class WorkSessionService {
   /**
+   * Close timer sessions from prior local dates at their exact local midnight.
+   * A zero-duration PAUSED session is created for the current day so the user
+   * must explicitly resume; no time is carried into the new day.
+   */
+  public static async reconcileMidnightRollover(
+    userId: string,
+    timeZone = 'UTC',
+    now = new Date(),
+  ) {
+    const today = utcToZonedDateTime(now, timeZone).dateStr
+
+    return db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('work-session:' || ${userId}))`
+
+      const expiredSessions = await tx.workSession.findMany({
+        where: {
+          userId,
+          date: { lt: today },
+          status: { in: ['ACTIVE', 'PAUSED'] },
+          loggingMode: 'timer',
+          deletedAt: null,
+        },
+        include: { activityLog: true },
+        orderBy: [{ date: 'desc' }, { updatedAt: 'desc' }],
+      })
+
+      if (expiredSessions.length === 0) return { closedCount: 0, pausedSession: null }
+
+      let nextDayMode: 'office' | 'wfh' = expiredSessions[0].mode === 'wfh' ? 'wfh' : 'office'
+      let workTemplateId: string | null = null
+      let closedCount = 0
+
+      for (const session of expiredSessions) {
+        const boundary = zonedDateTimeToUTC(addUTCDays(session.date, 1), '00:00', timeZone)
+        const storedSeconds = session.durationSeconds > 0
+          ? session.durationSeconds
+          : session.durationMinutes * 60
+        const currentStatus = session.status?.toUpperCase() || (session.endedAt ? 'COMPLETED' : 'ACTIVE')
+        const startedAt = session.startedAt ? new Date(session.startedAt) : null
+        const segmentSeconds = currentStatus === 'ACTIVE' && startedAt
+          ? Math.max(0, Math.floor((Math.min(now.getTime(), boundary.getTime()) - startedAt.getTime()) / 1000))
+          : 0
+        const totalSeconds = Math.max(0, storedSeconds + segmentSeconds)
+        const totalMinutes = Math.round(totalSeconds / 60)
+        const hours = parseFloat((totalSeconds / 3600).toFixed(2))
+
+        const log = await tx.activityLog.findFirst({
+          where: { workSessionId: session.id, userId, deletedAt: null },
+        })
+        if (!log) {
+          throw new Error(`Work session ${session.id} has no linked activity log; midnight rollover was aborted.`)
+        }
+        workTemplateId = workTemplateId ?? log.activityId
+
+        await tx.workSession.update({
+          where: { id: session.id },
+          data: {
+            version: { increment: 1 },
+            status: 'COMPLETED',
+            startedAt: null,
+            endedAt: boundary,
+            durationSeconds: totalSeconds,
+            durationMinutes: totalMinutes,
+          },
+        })
+
+        const previousPayload = (log.payload || {}) as Record<string, unknown>
+        const outTime = utcToZonedDateTime(boundary, timeZone).timeStr
+        await ActivityService.logActivity({
+          id: log.id,
+          userId,
+          templateId: log.activityId,
+          date: session.date,
+          status: session.mode === 'office' ? 'done' : 'wfh',
+          workSessionId: session.id,
+          amount: hours,
+          note: `Automatically closed at midnight: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${session.mode.toUpperCase()})`,
+          payload: {
+            ...previousPayload,
+            sessionState: 'completed',
+            outTime,
+            accumulatedSeconds: totalSeconds,
+            currentSegmentStartedAt: null,
+            hours,
+            workSessionId: session.id,
+            rolloverClosed: true,
+          },
+        }, tx as TransactionalDbClient)
+        closedCount += 1
+      }
+
+      // Do not create a second session if the user already recorded anything today.
+      const existingTodaySession = await tx.workSession.findFirst({
+        where: { userId, date: today, deletedAt: null },
+      })
+      const todayLogDate = new Date(`${today}T12:00:00.000Z`)
+      const existingTodayLog = workTemplateId ? await tx.activityLog.findFirst({
+        where: { userId, activityId: workTemplateId, logDate: todayLogDate, deletedAt: null },
+      }) : null
+
+      let pausedSession: unknown = null
+      if (!existingTodaySession && !existingTodayLog && workTemplateId) {
+        const created = await tx.workSession.create({
+          data: {
+            userId,
+            date: today,
+            mode: nextDayMode,
+            status: 'PAUSED',
+            startedAt: null,
+            endedAt: null,
+            durationMinutes: 0,
+            durationSeconds: 0,
+            loggingMode: 'timer',
+            manualMinutes: 0,
+          },
+        })
+        await ActivityService.logActivity({
+          userId,
+          templateId: workTemplateId,
+          date: today,
+          status: nextDayMode === 'office' ? 'done' : 'wfh',
+          workSessionId: created.id,
+          amount: 0,
+          note: `Work session carried to ${today}; resume when ready.`,
+          payload: {
+            sessionState: 'paused',
+            accumulatedSeconds: 0,
+            currentSegmentStartedAt: null,
+            inTime: null,
+            outTime: null,
+            loggingMode: 'time',
+            workSessionId: created.id,
+            isWfh: nextDayMode === 'wfh',
+            midnightRollover: true,
+          },
+        }, tx as TransactionalDbClient)
+        pausedSession = created
+      }
+
+      return { closedCount, pausedSession }
+    }, { maxWait: 10_000, timeout: 15_000 })
+  }
+  /**
    * Starts a new work session using a timer.
    */
   public static async startSession(
@@ -69,6 +212,7 @@ export class WorkSessionService {
     requestedStartTime?: string,
     timeZone?: string
   ) {
+    await this.reconcileMidnightRollover(userId, timeZone || 'UTC');
     const now = new Date();
     // Work-session dates and times are user wall-clock values. Always convert them
     // with the browser/device IANA timezone; Vercel commonly runs in UTC.
@@ -214,7 +358,8 @@ export class WorkSessionService {
    * Session status is set to PAUSED without setting endedAt (#155).
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async pauseSession(userId: string, id: string, expectedVersion?: number) {
+  public static async pauseSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC') {
+    await this.reconcileMidnightRollover(userId, timeZone);
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -292,7 +437,8 @@ export class WorkSessionService {
    * Resumes a paused work session without losing accumulated duration.
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
-  public static async resumeSession(userId: string, id: string, expectedVersion?: number) {
+  public static async resumeSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC') {
+    await this.reconcileMidnightRollover(userId, timeZone);
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -364,6 +510,7 @@ export class WorkSessionService {
    * Fully atomic: WorkSession update and ActivityLog update commit or rollback together.
    */
   public static async finishSession(userId: string, id: string, expectedVersion?: number, timeZone = 'UTC', finishedAt?: Date) {
+    await this.reconcileMidnightRollover(userId, timeZone, finishedAt ?? new Date());
     return await db.$transaction(async (tx) => {
       // Fail closed: without this transaction-scoped lock, concurrent requests
       // could both pass the state check and commit conflicting transitions.
@@ -665,8 +812,10 @@ export class WorkSessionService {
     userId: string,
     date: string,
     startDate?: string | null,
-    endDate?: string | null
+    endDate?: string | null,
+    timeZone = 'UTC'
   ) {
+    await this.reconcileMidnightRollover(userId, timeZone);
     // Both settings share the same user key; fetch them in one indexed query.
     const settings = await db.userSetting.findMany({
       where: { userId, module: { in: ['WORK_HOURS', 'GENERAL'] } },
@@ -718,7 +867,7 @@ export class WorkSessionService {
     const now = Date.now();
 
     const normalizedActiveCandidates = activeCandidates
-      .map((ws) => formatSessionWithServerState(ws, now))
+      .map((ws) => formatSessionWithServerState(ws, now, timeZone))
       .filter((ws) => ws.status === 'ACTIVE' || ws.status === 'PAUSED');
 
     const activeSession =
@@ -730,15 +879,15 @@ export class WorkSessionService {
     // issuing a second query for the same user's sessions on that date.
     const sessionsForDate = rawWeekSessions
       .filter((ws) => ws.date === date)
-      .map((ws) => formatSessionWithServerState(ws, now));
+      .map((ws) => formatSessionWithServerState(ws, now, timeZone));
     const sessionForDate =
       sessionsForDate.find((ws) => ws.status === 'ACTIVE') ||
       sessionsForDate.find((ws) => ws.status === 'PAUSED') ||
       sessionsForDate[sessionsForDate.length - 1] ||
       null;
 
-    const weekSessions = rawWeekSessions.map((ws) => formatSessionWithServerState(ws, now));
-    const rangeSessions = rawRangeSessions.map((ws) => formatSessionWithServerState(ws, now));
+    const weekSessions = rawWeekSessions.map((ws) => formatSessionWithServerState(ws, now, timeZone));
+    const rangeSessions = rawRangeSessions.map((ws) => formatSessionWithServerState(ws, now, timeZone));
 
     let weeklyOfficeSec = 0;
     let weeklyWfhSec = 0;
