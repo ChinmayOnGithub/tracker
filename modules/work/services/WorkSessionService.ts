@@ -80,6 +80,7 @@ export class WorkSessionService {
           date: { lt: today },
           status: { in: ['ACTIVE', 'PAUSED'] },
           loggingMode: 'timer',
+          endedAt: null,
           deletedAt: null,
         },
         include: { activityLog: true },
