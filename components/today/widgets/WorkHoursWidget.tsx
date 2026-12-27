@@ -174,10 +174,10 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       const s = res.summary
       const receivedAtMs = Date.now()
 
-      const primary =
-        (s.activeSession?.date === todayStr ? s.activeSession : null) ||
-        s.sessionForDate ||
-        null
+      // A rollover may happen while this dashboard is still open and its
+      // initial todayStr prop is stale. The canonical active/paused session
+      // must win so the new day's PAUSED session is shown immediately.
+      const primary = s.activeSession || s.sessionForDate || null
 
       setActiveWorkSessionId(primary?.id ?? null)
       setActiveWorkSessionVersion(primary?.version ?? null)
