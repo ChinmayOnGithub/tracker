@@ -21,7 +21,7 @@ function formatSessionWithServerState<
     endedAt: Date | null;
     activityLog?: unknown;
   },
->(ws: T, nowMs: number) {
+>(ws: T, nowMs: number, timeZone = 'UTC') {
   const reconciled = reconcileWorkSessionState(ws);
   const elapsedSeconds = getWorkSessionElapsedSeconds(ws, nowMs, timeZone);
   const activityPayload = (ws.activityLog as { payload?: Record<string, unknown> } | undefined)?.payload;
