@@ -36,7 +36,10 @@ export const createTemplateSchema = z.object({
   scheduledTime: z.string().nullable().optional(),
 })
 
-export const updateTemplateSchema = createTemplateSchema.partial()
+export const updateTemplateSchema = createTemplateSchema.partial().extend({
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).optional(),
+})
 
 export type CreateTemplateInput = z.infer<typeof createTemplateSchema>
 export type UpdateTemplateInput = z.infer<typeof updateTemplateSchema>

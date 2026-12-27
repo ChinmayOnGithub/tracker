@@ -1,6 +1,6 @@
 import { apiSuccess, apiError, apiZodError } from '@/lib/api-response'
 import { AuthService } from '@/lib/services/AuthService'
-import { ActivityService } from '@/lib/services/ActivityService'
+import { ActivityService, hasCompletionValue, requiresCompletionValue } from '@/lib/services/ActivityService'
 import { createLogSchema, queryLogsSchema, type CreateLogInput } from '@/lib/validations/log'
 import { db } from '@/lib/db'
 import { Prisma, type ActivityLog } from '@prisma/client'
@@ -15,6 +15,7 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url)
     const queryParsed = queryLogsSchema.safeParse({
+      activityId: searchParams.get('activityId') || undefined,
       date: searchParams.get('date') || undefined,
       startDate: searchParams.get('startDate') || undefined,
       endDate: searchParams.get('endDate') || undefined,
@@ -24,11 +25,15 @@ export async function GET(request: Request) {
       return apiZodError(queryParsed.error)
     }
 
-    const { date, startDate, endDate } = queryParsed.data
+    const { activityId, date, startDate, endDate } = queryParsed.data
 
     const where: Prisma.ActivityLogWhereInput = {
       userId: user.id,
       deletedAt: null,
+    }
+
+    if (activityId) {
+      where.activityId = activityId
     }
 
     if (date) {
@@ -43,7 +48,9 @@ export async function GET(request: Request) {
 
     const records = await db.activityLog.findMany({
       where,
-      orderBy: [{ logDate: 'desc' }, { createdAt: 'desc' }],
+      orderBy: activityId
+        ? [{ logDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }]
+        : [{ logDate: 'desc' }, { createdAt: 'desc' }],
     })
 
     const logs = records.map((record) => ({
@@ -185,6 +192,21 @@ export async function POST(request: Request) {
 
     if (!template || template.userId !== user.id) {
       return apiError('FORBIDDEN', 'Template not found or unauthorized', 403)
+    }
+
+    const normalizedStatus = parsed.data.status.trim().toLowerCase()
+    if (
+      (normalizedStatus === 'done' ||
+        normalizedStatus === 'completed' ||
+        normalizedStatus === 'paid') &&
+      requiresCompletionValue(template) &&
+      !hasCompletionValue(parsed.data.amount, parsed.data.payload)
+    ) {
+      return apiError(
+        'VALIDATION_ERROR',
+        'This activity requires an amount or value before it can be marked complete.',
+        400
+      )
     }
 
     let logRecord: ActivityLog

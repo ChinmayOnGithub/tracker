@@ -4,6 +4,61 @@ import { Prisma } from '@prisma/client'
 
 export type TransactionalDbClient = Omit<typeof db, '$extends' | '$transaction' | '$disconnect' | '$connect' | '$on' | '$use'>
 
+const VARIABLE_VALUE_NAME_PATTERN =
+  /(fuel|petrol|diesel|spend|expense|bill|emi|rent|payment|cash|rupee|inr|amount|grocer|coffee|water)/i
+
+export function requiresCompletionValue(template: {
+  name?: string | null
+  category?: string | null
+  amount?: number | null
+  metadata?: unknown
+}): boolean {
+  if (template.metadata) {
+    try {
+      const meta =
+        typeof template.metadata === 'string'
+          ? (JSON.parse(template.metadata) as Record<string, unknown>)
+          : (template.metadata as Record<string, unknown>)
+      const completion = meta?.completion as
+        | { method?: string; value?: { required?: boolean } }
+        | undefined
+      if (completion?.method === 'VALUE') {
+        return completion.value?.required !== false
+      }
+      if (completion?.method === 'CHECKBOX') {
+        return false
+      }
+    } catch {
+      // Ignore malformed metadata
+    }
+  }
+
+  if (template.category?.toLowerCase() === 'finance') return true
+  if (typeof template.amount === 'number' && template.amount > 0) return true
+  return VARIABLE_VALUE_NAME_PATTERN.test(template.name || '')
+}
+
+export function hasCompletionValue(
+  amount?: number | null,
+  payload?: unknown
+): boolean {
+  if (typeof amount === 'number' && Number.isFinite(amount) && amount > 0) {
+    return true
+  }
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const obj = payload as Record<string, unknown>
+    if (
+      'value' in obj &&
+      obj.value !== undefined &&
+      obj.value !== null &&
+      String(obj.value).trim() !== ''
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export class ActivityService {
   /**
    * Log an activity occurrence. This is the single writer to ActivityLog.

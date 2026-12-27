@@ -8,6 +8,7 @@ import {
   GET as templatesGetRoute,
   POST as templatesPostRoute,
 } from '@/app/api/mobile/v1/activities/templates/route'
+import { PATCH as templatePatchRoute } from '@/app/api/mobile/v1/activities/templates/[id]/route'
 import {
   GET as logsGetRoute,
   POST as logsPostRoute,
@@ -198,6 +199,76 @@ describe('Mobile API Foundation & Activities Vertical Slice Suite', () => {
       expect(data.success).toBe(false)
       expect(data.error.code).toBe('VALIDATION_ERROR')
     })
+
+    it('PATCH /api/mobile/v1/activities/templates/[id] preserves isActive archive toggle', async () => {
+      let capturedWhereId: string | undefined
+      let capturedIsActive: boolean | undefined
+
+      const baseTemplate: ActivityTemplate = {
+        id: 'tmpl-1',
+        userId: aliceId,
+        name: 'Running',
+        category: 'fitness',
+        type: 'CUSTOM',
+        priority: 'NORMAL',
+        estimatedDuration: 30,
+        energyRequired: 'medium',
+        calendarProvider: 'NONE',
+        calendarEventId: null,
+        notificationRules: null,
+        icon: 'Activity',
+        color: '#10b981',
+        notes: null,
+        amount: null,
+        recurrenceType: 'daily',
+        recurrenceInterval: 1,
+        recurrenceDaysOfWeek: null,
+        recurrenceDayOfMonth: null,
+        recurrenceMonth: null,
+        targetDate: null,
+        effectiveFrom: new Date(),
+        remindBeforeDays: null,
+        metadata: null,
+        scheduledTime: null,
+        sortOrder: 0,
+        isActive: true,
+        version: 1,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        deletedAt: null,
+      }
+
+      db.activityTemplate.findUnique = mock(() =>
+        Promise.resolve(baseTemplate)
+      ) as unknown as typeof db.activityTemplate.findUnique
+
+      db.activityTemplate.update = mock((args: { where: { id: string }; data: { isActive?: boolean } }) => {
+        capturedWhereId = args.where.id
+        capturedIsActive = args.data.isActive
+        return Promise.resolve({
+          ...baseTemplate,
+          isActive: Boolean(args.data.isActive),
+          version: 2,
+        })
+      }) as unknown as typeof db.activityTemplate.update
+
+      const req = new Request('http://localhost/api/mobile/v1/activities/templates/tmpl-1', {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${aliceToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ isActive: false }),
+      })
+
+      const res = await templatePatchRoute(req, { params: Promise.resolve({ id: 'tmpl-1' }) })
+      expect(res.status).toBe(200)
+      const data = await res.json()
+      expect(data.success).toBe(true)
+      expect(capturedWhereId).toBe('tmpl-1')
+      expect(capturedIsActive).toBe(false)
+      expect(data.data.template.isActive).toBe(false)
+    })
   })
 
   describe('3. Activity Logs Endpoints & Account Isolation', () => {
@@ -236,6 +307,22 @@ describe('Mobile API Foundation & Activities Vertical Slice Suite', () => {
       expect(data.data.logs.length).toBe(1)
       expect(data.data.logs[0].id).toBe('log-alice-55')
       expect(data.data.logs[0].date).toBe('2026-09-17')
+    })
+
+    it('GET /api/mobile/v1/activities/logs supports filtering full history by activityId', async () => {
+      let capturedWhere: Prisma.ActivityLogWhereInput | undefined
+      db.activityLog.findMany = mock((args?: { where?: Prisma.ActivityLogWhereInput }) => {
+        capturedWhere = args?.where
+        return Promise.resolve([])
+      }) as unknown as typeof db.activityLog.findMany
+
+      const req = new Request('http://localhost/api/mobile/v1/activities/logs?activityId=tmpl-99', {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      })
+
+      const res = await logsGetRoute(req)
+      expect(res.status).toBe(200)
+      expect(capturedWhere?.activityId).toBe('tmpl-99')
     })
 
     it('POST /api/mobile/v1/activities/logs denies logging for another user template', async () => {

@@ -20,6 +20,7 @@ export const updateLogSchema = z.object({
 })
 
 export const queryLogsSchema = z.object({
+  activityId: z.string().min(1).optional(),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be formatted as YYYY-MM-DD')
