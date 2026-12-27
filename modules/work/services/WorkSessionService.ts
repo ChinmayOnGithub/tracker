@@ -227,21 +227,6 @@ export class WorkSessionService {
     timeZone?: string
   ) {
     await this.reconcileMidnightRollover(userId, timeZone || 'UTC');
-    const now = new Date();
-    // Work-session dates and times are user wall-clock values. Always convert them
-    // with the browser/device IANA timezone; Vercel commonly runs in UTC.
-    const effectiveStart = requestedStartTime
-      ? createLocalDateTime(date, requestedStartTime, timeZone || 'UTC')
-      : now;
-
-    if (effectiveStart.getTime() > now.getTime()) {
-      throw new Error('Work session start time cannot be in the future.');
-    }
-
-    const inTime = requestedStartTime
-      ? `${String(Number(requestedStartTime.split(':')[0])).padStart(2, '0')}:${String(Number(requestedStartTime.split(':')[1])).padStart(2, '0')}`
-      : utcToZonedDateTime(now, timeZone || 'UTC').timeStr;
-
     // Atomically acquire per-user advisory lock, verify state, and create session + log (#155, #156)
     return await db.$transaction(async (tx) => {
       // 1. Acquire per-user advisory lock to serialize concurrent start requests
@@ -260,10 +245,26 @@ export class WorkSessionService {
         }
       }
 
+      // Capture time only after acquiring the lock. A request waiting across
+      // midnight must not start a session against yesterday's date.
+      const now = new Date();
       const localToday = utcToZonedDateTime(now, timeZone || 'UTC').dateStr;
       if (date !== localToday) {
         throw new Error('The local date has changed. Refresh the work tracker before starting a new session.');
       }
+
+      // Work-session dates and times are user wall-clock values. Always convert them
+      // with the browser/device IANA timezone; Vercel commonly runs in UTC.
+      const effectiveStart = requestedStartTime
+        ? createLocalDateTime(date, requestedStartTime, timeZone || 'UTC')
+        : now;
+      if (effectiveStart.getTime() > now.getTime()) {
+        throw new Error('Work session start time cannot be in the future.');
+      }
+
+      const inTime = requestedStartTime
+        ? `${String(Number(requestedStartTime.split(':')[0])).padStart(2, '0')}:${String(Number(requestedStartTime.split(':')[1])).padStart(2, '0')}`
+        : utcToZonedDateTime(now, timeZone || 'UTC').timeStr;
 
       // 2. Re-check if there is already an active or paused session under the lock
       const activeCandidates = await tx.workSession.findMany({
