@@ -17,6 +17,7 @@ export interface TrackerMobileSettings {
     fontSize: string       // 'sm' | 'md' | 'lg'
     rounded: string        // 'none' | 'sm' | 'md' | 'lg'
     animations: string     // 'on' | 'off'
+    timeFormat: '12h' | '24h'
   }
   workHours: {
     weeklyGoal: number     // target work hours per week (0–168)
@@ -33,6 +34,7 @@ const SETTINGS_DEFAULTS: TrackerMobileSettings = {
     fontSize: 'md',
     rounded: 'md',
     animations: 'on',
+    timeFormat: '24h',
   },
   workHours: {
     weeklyGoal: 40,
@@ -51,6 +53,7 @@ const appearancePatchSchema = z
     fontSize: z.enum(['sm', 'md', 'lg']).optional(),
     rounded: z.enum(['none', 'sm', 'md', 'lg']).optional(),
     animations: z.enum(['on', 'off']).optional(),
+    timeFormat: z.enum(['12h', '24h']).optional(),
   })
   .strict()
 
@@ -111,6 +114,7 @@ async function loadSettings(userId: string): Promise<TrackerMobileSettings> {
         typeof appearance?.animations === 'string'
           ? appearance.animations
           : SETTINGS_DEFAULTS.appearance.animations,
+      timeFormat: appearance?.timeFormat === '12h' ? '12h' : '24h',
     },
     workHours: {
       weeklyGoal:

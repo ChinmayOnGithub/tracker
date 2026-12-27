@@ -761,10 +761,32 @@ export class WorkSessionService {
     userId: string;
     date: string;
     mode: 'office' | 'wfh';
-    durationMinutes: number;
+    durationMinutes?: number;
+    inTime?: string;
+    outTime?: string;
+    timeZone?: string;
   }) {
-    if (!Number.isFinite(params.durationMinutes) || params.durationMinutes <= 0 || params.durationMinutes > 1440) {
-      throw new Error('Manual work duration must be between 1 minute and 24 hours.');
+    let durationMinutes = params.durationMinutes;
+    let durationSeconds: number;
+    let startedAt: Date | null = null;
+    let endedAt: Date | null = null;
+
+    if (params.inTime || params.outTime) {
+      if (!params.inTime || !params.outTime || !params.timeZone) {
+        throw new Error('Both start and end times plus a valid timezone are required.');
+      }
+      startedAt = createLocalDateTime(params.date, params.inTime, params.timeZone);
+      endedAt = createLocalDateTime(params.date, params.outTime, params.timeZone);
+      durationSeconds = Math.floor((endedAt.getTime() - startedAt.getTime()) / 1000);
+      if (durationSeconds <= 0 || durationSeconds > 86400) {
+        throw new Error('Manual session times must form a positive interval within one day (maximum 24 hours).');
+      }
+      durationMinutes = Math.round(durationSeconds / 60);
+    } else {
+      if (!Number.isFinite(durationMinutes) || durationMinutes! <= 0 || durationMinutes! > 1440) {
+        throw new Error('Manual work duration must be between 1 minute and 24 hours.');
+      }
+      durationSeconds = durationMinutes! * 60;
     }
     // Atomically create session + ActivityLog; set status=COMPLETED immediately (#P0, #P1)
     return await db.$transaction(async (tx) => {
@@ -777,13 +799,13 @@ export class WorkSessionService {
         (sum, item) => sum + (item.durationSeconds > 0 ? Math.round(item.durationSeconds / 60) : item.durationMinutes),
         0
       );
-      if (existingMinutes + params.durationMinutes > 1440) {
+      if (existingMinutes + durationMinutes! > 1440) {
         throw new Error('Total work duration for a single day cannot exceed 24 hours.');
       }
       if (params.id) {
         const priorRequest = await tx.workSession.findFirst({ where: { id: params.id, userId: params.userId, deletedAt: null } });
         if (priorRequest) {
-          if (priorRequest.date !== params.date || priorRequest.mode !== params.mode || priorRequest.loggingMode !== 'manual' || priorRequest.durationMinutes !== params.durationMinutes) {
+          if (priorRequest.date !== params.date || priorRequest.mode !== params.mode || priorRequest.loggingMode !== 'manual' || priorRequest.durationMinutes !== durationMinutes) {
             throw new WorkSessionConflictError('This request ID was already used for a different manual work entry.');
           }
           return priorRequest;
@@ -823,11 +845,11 @@ export class WorkSessionService {
           mode: params.mode,
           status: 'COMPLETED', // Manual sessions are already complete — never ACTIVE
           loggingMode: 'manual',
-          durationMinutes: params.durationMinutes,
-          durationSeconds: params.durationMinutes * 60,
-          manualMinutes: params.durationMinutes,
-          startedAt: null,
-          endedAt: null
+          durationMinutes: durationMinutes!,
+          durationSeconds,
+          manualMinutes: durationMinutes!,
+          startedAt,
+          endedAt
         }
       });
 
@@ -841,7 +863,7 @@ export class WorkSessionService {
         tx
       );
 
-      const sessionHours = parseFloat((params.durationMinutes / 60).toFixed(2));
+      const sessionHours = parseFloat((durationSeconds / 3600).toFixed(2));
 
       await ActivityService.logActivity({
         userId: params.userId,
@@ -850,11 +872,13 @@ export class WorkSessionService {
         status: params.mode === 'office' ? 'done' : 'wfh',
         workSessionId: session.id,
         amount: sessionHours,
-        note: `Logged work: ${Math.floor(params.durationMinutes / 60)}h ${params.durationMinutes % 60}m (${params.mode.toUpperCase()})`,
+        note: `Logged work: ${Math.floor(durationSeconds / 3600)}h ${Math.floor((durationSeconds % 3600) / 60)}m (${params.mode.toUpperCase()})`,
         payload: {
           sessionState: 'completed',
-          accumulatedSeconds: params.durationMinutes * 60,
+          accumulatedSeconds: durationSeconds,
           hours: sessionHours,
+          inTime: params.inTime ?? null,
+          outTime: params.outTime ?? null,
           workSessionId: session.id,
           loggingMode: 'manual',
           isWfh: params.mode === 'wfh',

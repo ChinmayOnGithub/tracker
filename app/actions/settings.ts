@@ -217,6 +217,7 @@ export async function saveUserAppearanceAction(appearance: {
   fontSize?: string
   rounded?: string
   animations?: string
+  timeFormat?: '12h' | '24h'
 }): Promise<{ success: boolean; error?: string }> {
   try {
     const loggedUser = await getLoggedUser()

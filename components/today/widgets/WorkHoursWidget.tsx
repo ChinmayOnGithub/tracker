@@ -31,6 +31,14 @@ interface WorkHoursWidgetProps {
 
 export type WorkSessionState = 'idle' | 'running' | 'paused' | 'completed'
 
+function formatClockValue(value: string, format: '12h' | '24h'): string {
+  if (format === '24h') return value
+  const match = value.match(/^([01]\\d|2[0-3]):([0-5]\\d)$/)
+  if (!match) return value
+  const hour = Number(match[1])
+  return String(hour % 12 || 12) + ':' + match[2] + ' ' + (hour >= 12 ? 'PM' : 'AM')
+}
+
 export function calculateLiveOfficeSessionSeconds(
   sessionState: WorkSessionState,
   currentElapsedSeconds: number,
@@ -124,6 +132,13 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const [prevSyncKey, setPrevSyncKey] = useState<string>(`${todayStr}:${todayWorkLog?.id || 'none'}`)
   const [formState, setFormState] = useState<WorkFormState>(() => parseInitialWorkState(todayWorkLog))
   const [isEditingTimes, setIsEditingTimes] = useState(false)
+  const [timeFormat, setTimeFormat] = useState<'12h' | '24h'>('24h')
+  useEffect(() => {
+    const syncClockFormat = () => setTimeFormat(localStorage.getItem('personal_time_format') === '12h' ? '12h' : '24h')
+    syncClockFormat()
+    window.addEventListener('personal_settings_changed', syncClockFormat)
+    return () => window.removeEventListener('personal_settings_changed', syncClockFormat)
+  }, [])
 
   // Synchronize when date or todayWorkLog changes externally
   const currentKey = `${todayStr}:${todayWorkLog?.id || 'none'}`
@@ -711,7 +726,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                   Active ({activeModeLabel})
                 </span>
                 <span className="text-[9px] text-[var(--color-text-muted)]">
-                  {formState.inTime ? `Started at ${formState.inTime}` : 'In progress'}
+                  {formState.inTime ? `Started at ${formatClockValue(formState.inTime, timeFormat)}` : 'In progress'}
                 </span>
               </div>
               <span className={`${isCompactHeight ? 'text-2xl' : 'text-3xl'} font-mono font-black text-[var(--color-primary)] tracking-tight tabular-nums`}>
@@ -815,7 +830,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               </span>
               {formState.inTime && formState.outTime && (
                 <span className="text-[9px] text-[var(--color-text-muted)]">
-                  {formState.inTime} – {formState.outTime}
+                  {formatClockValue(formState.inTime, timeFormat)} – {formatClockValue(formState.outTime, timeFormat)}
                 </span>
               )}
             </div>
