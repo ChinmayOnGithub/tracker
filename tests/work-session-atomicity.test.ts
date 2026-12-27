@@ -29,7 +29,7 @@ describe('WorkSession Atomicity & State Transition Invariants', () => {
     mockSessions[sessionId] = {
       id: sessionId,
       userId: userIdA,
-      date: '2026-10-01',
+      date: new Date().toISOString().slice(0, 10),
       mode: 'office',
       status: 'ACTIVE',
       loggingMode: 'timer',
