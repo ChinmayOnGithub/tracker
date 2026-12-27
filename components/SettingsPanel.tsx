@@ -421,6 +421,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ initialUserProfile
         run: async () => saveUserAppearanceAction({ animations: value }),
         rollback: () => {}
       })
+    } else if (key === 'personal_time_format') {
+      writeQueue.add({
+        id: `settings-timeformat-${now}`,
+        dedupKey: 'settings-appearance-timeformat',
+        run: async () => saveUserAppearanceAction({ timeFormat: value as '12h' | '24h' }),
+        rollback: () => {}
+      })
     } else if (key === 'personal_weekly_goal') {
       const goalNum = Number(value)
       if (!isNaN(goalNum) && goalNum > 0) {
