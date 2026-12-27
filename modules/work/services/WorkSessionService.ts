@@ -249,8 +249,11 @@ export class WorkSessionService {
       // midnight must not start a session against yesterday's date.
       const now = new Date();
       const localToday = utcToZonedDateTime(now, timeZone || 'UTC').dateStr;
-      if (date !== localToday) {
-        throw new Error('The local date has changed. Refresh the work tracker before starting a new session.');
+      if (date < localToday) {
+        throw new Error('A timer cannot be started for a previous local date. Use a manual entry for historical work.');
+      }
+      if (date > localToday) {
+        throw new Error('Work session start date cannot be in the future.');
       }
 
       // Work-session dates and times are user wall-clock values. Always convert them
