@@ -122,10 +122,9 @@ export class WorkSessionService {
         const log = await tx.activityLog.findFirst({
           where: { workSessionId: session.id, userId, deletedAt: null },
         })
-        if (!log) {
-          throw new Error(`Work session ${session.id} has no linked activity log; midnight rollover was aborted.`)
+        if (log) {
+          workTemplateId = workTemplateId ?? log.activityId
         }
-        workTemplateId = workTemplateId ?? log.activityId
 
         await tx.workSession.update({
           where: { id: session.id },
@@ -139,32 +138,42 @@ export class WorkSessionService {
           },
         })
 
-        const previousPayload = (log.payload || {}) as Record<string, unknown>
-        const outTime = utcToZonedDateTime(boundary, timeZone).timeStr
-        await ActivityService.logActivity({
-          id: log.id,
-          userId,
-          templateId: log.activityId,
-          date: session.date,
-          status: session.mode === 'office' ? 'done' : 'wfh',
-          workSessionId: session.id,
-          amount: hours,
-          note: `Automatically closed at midnight: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${session.mode.toUpperCase()})`,
-          payload: {
-            ...previousPayload,
-            sessionState: 'completed',
-            outTime,
-            accumulatedSeconds: totalSeconds,
-            currentSegmentStartedAt: null,
-            hours,
+        if (log) {
+          const previousPayload = (log.payload || {}) as Record<string, unknown>
+          const outTime = utcToZonedDateTime(boundary, timeZone).timeStr
+          await ActivityService.logActivity({
+            id: log.id,
+            userId,
+            templateId: log.activityId,
+            date: session.date,
+            status: session.mode === 'office' ? 'done' : 'wfh',
             workSessionId: session.id,
-            rolloverClosed: true,
-          },
-        }, tx as TransactionalDbClient)
+            amount: hours,
+            note: `Automatically closed at midnight: ${Math.floor(totalSeconds / 3600)}h ${Math.floor((totalSeconds % 3600) / 60)}m (${session.mode.toUpperCase()})`,
+            payload: {
+              ...previousPayload,
+              sessionState: 'completed',
+              outTime,
+              accumulatedSeconds: totalSeconds,
+              currentSegmentStartedAt: null,
+              hours,
+              workSessionId: session.id,
+              rolloverClosed: true,
+            },
+          }, tx as TransactionalDbClient)
+        }
         closedCount += 1
       }
 
       // Do not create a second session if the user already recorded anything today.
+      if (!workTemplateId) {
+        const workTemplate = await tx.activityTemplate.findFirst({
+          where: { userId, name: 'Work Tracker', deletedAt: null },
+          select: { id: true },
+        })
+        workTemplateId = workTemplate?.id ?? null
+      }
+
       const existingTodaySession = await tx.workSession.findFirst({
         where: { userId, date: today, deletedAt: null },
       })
@@ -434,7 +443,6 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null }
       });
-      if (!log) throw new Error('Work session activity log is missing; refusing a partial pause.');
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const hours = parseFloat((totalSeconds / 3600).toFixed(2));
@@ -508,7 +516,6 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null }
       });
-      if (!log) throw new Error('Work session activity log is missing; refusing a partial resume.');
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const currentAccumulated = (session.durationSeconds && session.durationSeconds > 0)
@@ -599,7 +606,6 @@ export class WorkSessionService {
       const log = await tx.activityLog.findFirst({
         where: { workSessionId: id, userId, deletedAt: null }
       });
-      if (!log) throw new Error('Work session activity log is missing; refusing a partial finish.');
       if (log) {
         const prevPayload = (log.payload || {}) as Record<string, unknown>;
         const outTime = utcToZonedDateTime(now, timeZone).timeStr;
