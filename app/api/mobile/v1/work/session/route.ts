@@ -51,7 +51,7 @@ export async function GET(request: Request) {
     const startDate = searchParams.get('startDate')
     const endDate = searchParams.get('endDate')
 
-    const summary = await WorkSessionService.getSessionSummary(user.id, date, startDate, endDate)
+    const summary = await WorkSessionService.getSessionSummary(user.id, date, startDate, endDate, timeZone)
     return apiSuccess(summary)
   } catch (error) {
     console.error('[MobileWorkSession GET] Internal error:', error)
@@ -145,9 +145,9 @@ export async function PATCH(request: Request) {
 
     let session: unknown
     if (action === 'pause') {
-      session = await WorkSessionService.pauseSession(user.id, id, expectedVersion)
+      session = await WorkSessionService.pauseSession(user.id, id, expectedVersion, timeZone || 'UTC')
     } else if (action === 'resume') {
-      session = await WorkSessionService.resumeSession(user.id, id, expectedVersion)
+      session = await WorkSessionService.resumeSession(user.id, id, expectedVersion, timeZone || 'UTC')
     } else if (action === 'finish') {
       session = await WorkSessionService.finishSession(user.id, id, expectedVersion, timeZone || 'UTC', finishedAt ? new Date(finishedAt) : undefined)
     } else if (action === 'update') {
