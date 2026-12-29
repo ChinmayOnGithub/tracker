@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { Briefcase, Clock, Play, Square, Pencil, Pause, RotateCcw } from 'lucide-react'
+import { Briefcase, Play, Square, Pencil, Pause, RotateCcw, SlidersHorizontal, ChevronDown } from 'lucide-react'
 import { Card, CardHeader, CardBody, Button, Input, ConfirmDialog } from '@/design-system'
 import { ActivityLog } from '@/types'
 import { createLocalDateTime } from '@/lib/dateUtils'
@@ -132,6 +132,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const [prevSyncKey, setPrevSyncKey] = useState<string>(`${todayStr}:${todayWorkLog?.id || 'none'}`)
   const [formState, setFormState] = useState<WorkFormState>(() => parseInitialWorkState(todayWorkLog))
   const [isEditingTimes, setIsEditingTimes] = useState(false)
+  const [isAdvancedOptionsOpen, setIsAdvancedOptionsOpen] = useState(false)
   const [timeFormat, setTimeFormat] = useState<'12h' | '24h'>('24h')
   useEffect(() => {
     const syncClockFormat = () => setTimeFormat(localStorage.getItem('personal_time_format') === '12h' ? '12h' : '24h')
@@ -701,9 +702,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       <CardHeader className="pb-2 border-b border-[var(--color-border)]/40 mb-2 flex items-center justify-between">
         <span className="text-[10px] uppercase tracking-widest font-extrabold text-[var(--color-text-muted)] flex items-center gap-2">
           <Briefcase className="w-3.5 h-3.5 text-emerald-500" />
-          Work Hours Tracker
+          Work Hours
         </span>
-        <Clock className="w-3 h-3 text-[var(--color-text-muted)]" />
       </CardHeader>
 
       <CardBody className={isCompactHeight ? 'space-y-2 py-1' : 'space-y-3'}>
@@ -887,268 +887,351 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
         {/* IDLE OR EDITING TIMES STATE */}
         {(formState.sessionState === 'idle' || isEditingTimes) && (
           <div className="space-y-3">
-            {/* Status Segmented Control */}
-            <div className="flex bg-[var(--color-bg-base)] p-0.5 rounded-[var(--radius-lg)] border border-[var(--color-border)]">
-              {(['office', 'wfh'] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setFormState(prev => ({ ...prev, status }))}
-                  className={`flex-1 py-1.5 text-[10px] font-bold rounded-[var(--radius-md)] capitalize transition-all duration-150 cursor-pointer ${
-                    formState.status === status
-                      ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-main)] shadow-xs border border-[var(--color-border)]'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'
-                  }`}
-                >
-                  {status === 'wfh' ? 'WFH' : 'Office'}
-                </button>
-              ))}
+            <div className="flex flex-col items-center justify-center py-3 sm:py-4 rounded-[var(--radius-lg)] bg-[var(--color-bg-base)]/70 border border-[var(--color-border)]/60">
+              <span className={`font-mono font-black tracking-tight tabular-nums text-[var(--color-text-main)] ${isCompactHeight ? 'text-3xl' : 'text-4xl sm:text-5xl'}`}>
+                {(() => {
+                  const seconds = Math.max(0, Math.floor(currentElapsedSeconds))
+                  const hours = Math.floor(seconds / 3600)
+                  const minutes = Math.floor((seconds % 3600) / 60)
+                  const remainder = seconds % 60
+                  return [hours, minutes, remainder].map(value => String(value).padStart(2, '0')).join(':')
+                })()}
+              </span>
+              <span className="mt-1 text-[10px] sm:text-xs font-semibold text-[var(--color-text-muted)]">
+                {formState.sessionState === 'completed'
+                  ? 'Work session completed'
+                  : isEditingTimes
+                    ? 'Edit your recorded work hours'
+                    : 'Ready to track work'}
+              </span>
             </div>
 
-            {formState.status !== 'cleared' && (
-              <div className="space-y-3">
-                {/* Mode Segmented Control */}
-                <div className="flex bg-[var(--color-bg-base)] p-0.5 rounded-[var(--radius-lg)] border border-[var(--color-border)]">
-                  {(['time', 'manual'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setFormState(prev => ({ ...prev, mode }))}
-                      className={`flex-1 py-1.5 text-[10px] font-bold rounded-[var(--radius-md)] capitalize transition-all duration-150 cursor-pointer ${
-                        formState.mode === mode
-                          ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-main)] shadow-xs border border-[var(--color-border)]'
-                          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'
-                      }`}
-                    >
-                      {mode === 'time' ? 'Timer' : 'Manual'}
-                    </button>
-                  ))}
-                </div>
-
-                {formState.mode === 'time' ? (
-                  <div className="space-y-2">
-                    {isEditingTimes ? (
-                      <div className="grid grid-cols-2 gap-2">
-                        <Input
-                          type="time"
-                          label="Start Time"
-                          value={formState.inTime}
-                          onChange={(e) => setFormState(prev => ({ ...prev, inTime: e.target.value }))}
-                          className="font-mono text-xs"
-                        />
-                        <Input
-                          type="time"
-                          label="End Time"
-                          value={formState.outTime}
-                          onChange={(e) => setFormState(prev => ({ ...prev, outTime: e.target.value }))}
-                          className="font-mono text-xs"
-                        />
-                      </div>
-                    ) : (
-                      <div className="space-y-2 py-1">
-                        <div>
-                          <Input
-                            type="time"
-                            label="Start Time"
-                            value={formState.inTime}
-                            onChange={(e) => {
-                              setValidationError(null)
-                              setFormState(prev => ({ ...prev, inTime: e.target.value }))
-                            }}
-                            className="font-mono text-xs"
-                          />
-                        </div>
-                        {validationError && (
-                          <p className="text-[10px] text-rose-500 font-semibold text-center">{validationError}</p>
-                        )}
-                        <Button
-                          onClick={() => handleStartSession(formState.status === 'office' ? 'office' : 'wfh')}
-                          isLoading={pendingAction === 'start'}
-                          disabled={isLoggingWork}
-                          variant="primary"
-                          size="sm"
-                          className="w-full font-bold text-xs"
-                          icon={<Play className="w-3.5 h-3.5" />}
-                        >
-                          Start {formState.status === 'office' ? 'Office' : 'WFH'} Session
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <Input
-                      type="number"
-                      label="Total Hours Worked"
-                      min="0"
-                      max="24"
-                      step="0.01"
-                      value={formState.manualHours}
-                      onChange={(e) => setFormState(prev => ({ ...prev, manualHours: parseFloat(e.target.value) || 0 }))}
-                      className="text-xs"
-                    />
-                  </div>
-                )}
+            {!isEditingTimes && (
+              <div className="grid grid-cols-2 gap-2 rounded-[var(--radius-lg)] bg-[var(--color-bg-base)] p-1 border border-[var(--color-border)]">
+                <button
+                  type="button"
+                  onClick={() => setFormState(prev => ({ ...prev, mode: 'time' }))}
+                  aria-pressed={formState.mode === 'time'}
+                  className={`min-h-11 rounded-[var(--radius-md)] px-3 py-2 text-xs sm:text-sm font-bold transition-all duration-200 ${formState.mode === 'time' ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] border border-[var(--color-primary)]/50 shadow-sm' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'}`}
+                >
+                  <span className="inline-flex items-center justify-center gap-2"><ClockIconFallback /> Live Timer</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormState(prev => ({ ...prev, mode: 'manual' }))
+                    setIsAdvancedOptionsOpen(true)
+                  }}
+                  aria-pressed={formState.mode === 'manual'}
+                  className={`min-h-11 rounded-[var(--radius-md)] px-3 py-2 text-xs sm:text-sm font-bold transition-all duration-200 ${formState.mode === 'manual' ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] border border-[var(--color-primary)]/50 shadow-sm' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'}`}
+                >
+                  <span className="inline-flex items-center justify-center gap-2"><Pencil className="w-4 h-4" /> Manual Log</span>
+                </button>
               </div>
             )}
 
-            {/* Save / Cancel Footer for Manual or Editing Times */}
-            {formState.status !== 'cleared' && (formState.mode === 'manual' || isEditingTimes) && (
-              <div className="space-y-2">
-                {validationError && (
-                  <p className="text-[10px] text-rose-500 font-semibold text-center">{validationError}</p>
-                )}
-                <div className="flex gap-2">
-                  <Button
-                    onClick={() => {
-                      if (isEditingTimes && formState.sessionState === 'completed' && activeWorkSessionId) {
-                        setValidationError(null)
-                        if (formState.mode === 'manual' && (!Number.isFinite(formState.manualHours) || formState.manualHours < 0.25 || formState.manualHours > 24)) {
-                          setValidationError('Please enter a valid number of hours between 0.25 and 24.')
-                          return
-                        }
-                        if (formState.mode === 'time' && (!formState.inTime || !formState.outTime)) {
-                          setValidationError('Enter both start and end times.')
-                          return
-                        }
-
-                        const updatedSeconds = formState.mode === 'manual'
-                          ? Math.round(formState.manualHours * 3600)
-                          : computeDurationSeconds(formState.inTime, formState.outTime)
-                        if (actionInFlightRef.current) return
-                        actionInFlightRef.current = true
-                        setIsLoggingWork(true)
-                        setPendingAction('save')
-                        void updateWorkSessionAction(
-                          activeWorkSessionId,
-                          {
-                            mode: formState.status === 'wfh' ? 'wfh' : 'office',
-                            loggingMode: formState.mode === 'manual' ? 'manual' : 'timer',
-                            ...(formState.mode === 'manual'
-                              ? {
-                                  durationMinutes: Math.round(formState.manualHours * 60),
-                                  inTime: null,
-                                  outTime: null,
-                                }
-                              : {
-                                  inTime: formState.inTime,
-                                  outTime: formState.outTime,
-                                  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                                }),
-                          },
-                          activeWorkSessionVersion ?? undefined
-                        )
-                          .then((res) => {
-                            if (!res.success) throw new Error(res.error || 'Failed to update saved work hours.')
-                            setFormState(prev => ({
-                              ...prev,
-                              sessionState: 'completed',
-                              accumulatedSeconds: updatedSeconds,
-                              currentSegmentStartedAt: null,
-                              manualHours: formState.mode === 'manual' ? formState.manualHours : prev.manualHours,
-                            }))
-                            if (res.session) {
-                              setActiveWorkSessionId(res.session.id)
-                              setActiveWorkSessionVersion(res.session.version)
-                            }
-                            setIsEditingTimes(false)
-                            void refreshFromServer()
-                          })
-                          .catch((err) => {
-                            setValidationError(err instanceof Error ? err.message : 'Failed to update saved work hours.')
-                          })
-                          .finally(() => {
-                            actionInFlightRef.current = false
-                            setIsLoggingWork(false)
-                            setPendingAction(null)
-                          })
-                        return
-                      }
-
-                      if (formState.mode === 'manual' && !isEditingTimes) {
-                        const hours = formState.manualHours
-                        if (!Number.isFinite(hours) || hours < 0.25 || hours > 24) {
-                          setValidationError('Please enter a valid number of hours between 0.25 and 24.')
-                          return
-                        }
-                        setValidationError(null)
-                        if (actionInFlightRef.current) return
-                        actionInFlightRef.current = true
-                        setIsLoggingWork(true)
-                        setPendingAction('save')
-                        const requestId = manualRequestIdRef.current ?? (manualRequestIdRef.current = crypto.randomUUID())
-                        void logManualWorkSessionAction({
-                          id: requestId,
-                          date: todayStr,
-                          mode: formState.status === 'wfh' ? 'wfh' : 'office',
-                          durationMinutes: Math.round(hours * 60),
-                        })
-                          .then(async (res) => {
-                            if (!res.success) {
-                              throw new Error(res.error || 'Failed to log manual session.')
-                            }
-                            manualRequestIdRef.current = null
-                            await refreshFromServer()
-                          })
-                          .catch((err) => {
-                            setValidationError(err instanceof Error ? err.message : 'Failed to log manual session.')
-                          })
-                          .finally(() => {
-                            actionInFlightRef.current = false
-                            setIsLoggingWork(false)
-                            setPendingAction(null)
-                          })
-                        return
-                      }
-                      if (isEditingTimes && formState.mode === 'time' && formState.inTime && formState.outTime) {
-                        const computedSeconds = computeDurationSeconds(formState.inTime, formState.outTime)
-                        const updated: WorkFormState = {
-                          ...formState,
-                          sessionState: 'completed',
-                          accumulatedSeconds: computedSeconds,
-                        }
-                        setFormState(updated)
-                        handleSaveWorkPresence(updated, 'save')
-                      } else if (isEditingTimes && formState.mode === 'time' && formState.sessionState === 'running' && formState.inTime) {
-                        try {
-                          const effectiveStart = createLocalDateTime(todayStr, formState.inTime)
-                          if (effectiveStart.getTime() > Date.now()) {
-                            setValidationError('Start time cannot be in the future.')
-                            return
-                          }
-                          const updated: WorkFormState = {
-                            ...formState,
-                            currentSegmentStartedAt: effectiveStart.toISOString(),
-                          }
-                          setFormState(updated)
-                          handleSaveWorkPresence(updated, 'save')
-                        } catch (err) {
-                          setValidationError(err instanceof Error ? err.message : 'Invalid start time')
-                          return
-                        }
-                      } else {
-                        handleSaveWorkPresence(formState, 'save')
-                      }
-                    }}
-                    isLoading={pendingAction === 'save'}
-                    disabled={isLoggingWork}
-                    variant="primary"
-                    size="sm"
-                    className="flex-1 font-bold text-xs"
-                  >
-                    Save Hours
-                  </Button>
-                  {isEditingTimes && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setIsEditingTimes(false)}
-                    >
-                      Cancel
-                    </Button>
-                  )}
+            <div className="overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={isAdvancedOptionsOpen}
+                onClick={() => setIsAdvancedOptionsOpen(open => !open)}
+                className="w-full min-h-11 flex items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg-base)] px-3.5 py-3 text-sm font-bold text-[var(--color-text-main)] transition-colors hover:border-[var(--color-primary)]/50"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <SlidersHorizontal className="w-4 h-4 text-[var(--color-text-muted)]" />
+                  Advanced options
+                </span>
+                <ChevronDown className={`w-4 h-4 text-[var(--color-text-muted)] transition-transform duration-300 ${isAdvancedOptionsOpen ? 'rotate-180' : ''}`} />
+              </button>
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${isAdvancedOptionsOpen || isEditingTimes ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+                aria-hidden={!isAdvancedOptionsOpen && !isEditingTimes}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <div className="pt-3">
+                              {/* Status Segmented Control */}
+                              <div className="flex bg-[var(--color-bg-base)] p-0.5 rounded-[var(--radius-lg)] border border-[var(--color-border)]">
+                                {(['office', 'wfh'] as const).map((status) => (
+                                  <button
+                                    key={status}
+                                    type="button"
+                                    onClick={() => setFormState(prev => ({ ...prev, status }))}
+                                    className={`flex-1 py-1.5 text-[10px] font-bold rounded-[var(--radius-md)] capitalize transition-all duration-150 cursor-pointer ${
+                                      formState.status === status
+                                        ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-main)] shadow-xs border border-[var(--color-border)]'
+                                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'
+                                    }`}
+                                  >
+                                    {status === 'wfh' ? 'WFH' : 'Office'}
+                                  </button>
+                                ))}
+                              </div>
+                  
+                              {formState.status !== 'cleared' && (
+                                <div className="space-y-3">
+                                  {/* Mode is controlled by the always-visible Live Timer / Manual Log switch. */}
+                                  <div className="hidden">
+                                    {(['time', 'manual'] as const).map((mode) => (
+                                      <button
+                                        key={mode}
+                                        type="button"
+                                        onClick={() => setFormState(prev => ({ ...prev, mode }))}
+                                        className={`flex-1 py-1.5 text-[10px] font-bold rounded-[var(--radius-md)] capitalize transition-all duration-150 cursor-pointer ${
+                                          formState.mode === mode
+                                            ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-main)] shadow-xs border border-[var(--color-border)]'
+                                            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'
+                                        }`}
+                                      >
+                                        {mode === 'time' ? 'Timer' : 'Manual'}
+                                      </button>
+                                    ))}
+                                  </div>
+                  
+                                  {formState.mode === 'time' ? (
+                                    <div className="space-y-2">
+                                      {isEditingTimes ? (
+                                        <div className="grid grid-cols-2 gap-2">
+                                          <Input
+                                            type="time"
+                                            label="Start Time"
+                                            value={formState.inTime}
+                                            onChange={(e) => setFormState(prev => ({ ...prev, inTime: e.target.value }))}
+                                            className="font-mono text-xs"
+                                          />
+                                          <Input
+                                            type="time"
+                                            label="End Time"
+                                            value={formState.outTime}
+                                            onChange={(e) => setFormState(prev => ({ ...prev, outTime: e.target.value }))}
+                                            className="font-mono text-xs"
+                                          />
+                                        </div>
+                                      ) : (
+                                        <div className="space-y-2 py-1">
+                                          <div>
+                                            <Input
+                                              type="time"
+                                              label="Start Time"
+                                              value={formState.inTime}
+                                              onChange={(e) => {
+                                                setValidationError(null)
+                                                setFormState(prev => ({ ...prev, inTime: e.target.value }))
+                                              }}
+                                              className="font-mono text-xs"
+                                            />
+                                          </div>
+                                          {validationError && (
+                                            <p className="text-[10px] text-rose-500 font-semibold text-center">{validationError}</p>
+                                          )}
+                                          <Button
+                                            onClick={() => handleStartSession(formState.status === 'office' ? 'office' : 'wfh')}
+                                            isLoading={pendingAction === 'start'}
+                                            disabled={isLoggingWork}
+                                            variant="primary"
+                                            size="sm"
+                                            className="hidden"
+                                            icon={<Play className="w-3.5 h-3.5" />}
+                                          >
+                                            Start {formState.status === 'office' ? 'Office' : 'WFH'} Session
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1.5">
+                                      <Input
+                                        type="number"
+                                        label="Total Hours Worked"
+                                        min="0"
+                                        max="24"
+                                        step="0.01"
+                                        value={formState.manualHours}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, manualHours: parseFloat(e.target.value) || 0 }))}
+                                        className="text-xs"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                  
+                              {/* Save / Cancel Footer for Manual or Editing Times */}
+                              {formState.status !== 'cleared' && (formState.mode === 'manual' || isEditingTimes) && (
+                                <div className="space-y-2">
+                                  {validationError && (
+                                    <p className="text-[10px] text-rose-500 font-semibold text-center">{validationError}</p>
+                                  )}
+                                  <div className="flex gap-2">
+                                    <Button
+                                      onClick={() => {
+                                        if (isEditingTimes && formState.sessionState === 'completed' && activeWorkSessionId) {
+                                          setValidationError(null)
+                                          if (formState.mode === 'manual' && (!Number.isFinite(formState.manualHours) || formState.manualHours < 0.25 || formState.manualHours > 24)) {
+                                            setValidationError('Please enter a valid number of hours between 0.25 and 24.')
+                                            return
+                                          }
+                                          if (formState.mode === 'time' && (!formState.inTime || !formState.outTime)) {
+                                            setValidationError('Enter both start and end times.')
+                                            return
+                                          }
+                  
+                                          const updatedSeconds = formState.mode === 'manual'
+                                            ? Math.round(formState.manualHours * 3600)
+                                            : computeDurationSeconds(formState.inTime, formState.outTime)
+                                          if (actionInFlightRef.current) return
+                                          actionInFlightRef.current = true
+                                          setIsLoggingWork(true)
+                                          setPendingAction('save')
+                                          void updateWorkSessionAction(
+                                            activeWorkSessionId,
+                                            {
+                                              mode: formState.status === 'wfh' ? 'wfh' : 'office',
+                                              loggingMode: formState.mode === 'manual' ? 'manual' : 'timer',
+                                              ...(formState.mode === 'manual'
+                                                ? {
+                                                    durationMinutes: Math.round(formState.manualHours * 60),
+                                                    inTime: null,
+                                                    outTime: null,
+                                                  }
+                                                : {
+                                                    inTime: formState.inTime,
+                                                    outTime: formState.outTime,
+                                                    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                                                  }),
+                                            },
+                                            activeWorkSessionVersion ?? undefined
+                                          )
+                                            .then((res) => {
+                                              if (!res.success) throw new Error(res.error || 'Failed to update saved work hours.')
+                                              setFormState(prev => ({
+                                                ...prev,
+                                                sessionState: 'completed',
+                                                accumulatedSeconds: updatedSeconds,
+                                                currentSegmentStartedAt: null,
+                                                manualHours: formState.mode === 'manual' ? formState.manualHours : prev.manualHours,
+                                              }))
+                                              if (res.session) {
+                                                setActiveWorkSessionId(res.session.id)
+                                                setActiveWorkSessionVersion(res.session.version)
+                                              }
+                                              setIsEditingTimes(false)
+                                              void refreshFromServer()
+                                            })
+                                            .catch((err) => {
+                                              setValidationError(err instanceof Error ? err.message : 'Failed to update saved work hours.')
+                                            })
+                                            .finally(() => {
+                                              actionInFlightRef.current = false
+                                              setIsLoggingWork(false)
+                                              setPendingAction(null)
+                                            })
+                                          return
+                                        }
+                  
+                                        if (formState.mode === 'manual' && !isEditingTimes) {
+                                          const hours = formState.manualHours
+                                          if (!Number.isFinite(hours) || hours < 0.25 || hours > 24) {
+                                            setValidationError('Please enter a valid number of hours between 0.25 and 24.')
+                                            return
+                                          }
+                                          setValidationError(null)
+                                          if (actionInFlightRef.current) return
+                                          actionInFlightRef.current = true
+                                          setIsLoggingWork(true)
+                                          setPendingAction('save')
+                                          const requestId = manualRequestIdRef.current ?? (manualRequestIdRef.current = crypto.randomUUID())
+                                          void logManualWorkSessionAction({
+                                            id: requestId,
+                                            date: todayStr,
+                                            mode: formState.status === 'wfh' ? 'wfh' : 'office',
+                                            durationMinutes: Math.round(hours * 60),
+                                          })
+                                            .then(async (res) => {
+                                              if (!res.success) {
+                                                throw new Error(res.error || 'Failed to log manual session.')
+                                              }
+                                              manualRequestIdRef.current = null
+                                              await refreshFromServer()
+                                            })
+                                            .catch((err) => {
+                                              setValidationError(err instanceof Error ? err.message : 'Failed to log manual session.')
+                                            })
+                                            .finally(() => {
+                                              actionInFlightRef.current = false
+                                              setIsLoggingWork(false)
+                                              setPendingAction(null)
+                                            })
+                                          return
+                                        }
+                                        if (isEditingTimes && formState.mode === 'time' && formState.inTime && formState.outTime) {
+                                          const computedSeconds = computeDurationSeconds(formState.inTime, formState.outTime)
+                                          const updated: WorkFormState = {
+                                            ...formState,
+                                            sessionState: 'completed',
+                                            accumulatedSeconds: computedSeconds,
+                                          }
+                                          setFormState(updated)
+                                          handleSaveWorkPresence(updated, 'save')
+                                        } else if (isEditingTimes && formState.mode === 'time' && formState.sessionState === 'running' && formState.inTime) {
+                                          try {
+                                            const effectiveStart = createLocalDateTime(todayStr, formState.inTime)
+                                            if (effectiveStart.getTime() > Date.now()) {
+                                              setValidationError('Start time cannot be in the future.')
+                                              return
+                                            }
+                                            const updated: WorkFormState = {
+                                              ...formState,
+                                              currentSegmentStartedAt: effectiveStart.toISOString(),
+                                            }
+                                            setFormState(updated)
+                                            handleSaveWorkPresence(updated, 'save')
+                                          } catch (err) {
+                                            setValidationError(err instanceof Error ? err.message : 'Invalid start time')
+                                            return
+                                          }
+                                        } else {
+                                          handleSaveWorkPresence(formState, 'save')
+                                        }
+                                      }}
+                                      isLoading={pendingAction === 'save'}
+                                      disabled={isLoggingWork}
+                                      variant="primary"
+                                      size="sm"
+                                      className="flex-1 font-bold text-xs"
+                                    >
+                                      Save Hours
+                                    </Button>
+                                    {isEditingTimes && (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => setIsEditingTimes(false)}
+                                      >
+                                        Cancel
+                                      </Button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                  
+                  </div>
                 </div>
               </div>
+            </div>
+
+            {!isEditingTimes && formState.mode === 'time' && formState.status !== 'cleared' && (
+              <Button
+                onClick={() => handleStartSession(formState.status === 'wfh' ? 'wfh' : 'office')}
+                isLoading={pendingAction === 'start'}
+                disabled={isLoggingWork}
+                variant="primary"
+                size="sm"
+                className="w-full min-h-12 font-extrabold text-sm sm:text-base shadow-sm"
+                icon={<Play className="w-4 h-4" />}
+              >
+                Start {formState.status === 'office' ? 'Office' : 'WFH'} Timer
+              </Button>
             )}
           </div>
         )}
@@ -1175,21 +1258,22 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
           </div>
 
           <div
-            className="relative w-full h-3 bg-[var(--color-bg-base)] border border-[var(--color-border)] rounded-full overflow-hidden"
+            className="relative w-full h-4 bg-[var(--color-bg-base)] border border-[var(--color-border)] rounded-full overflow-hidden shadow-inner"
             aria-label={currentOfficeSessionHours > 0
               ? `Completed office time: ${totalOfficeHours.toFixed(2)} hours. Current office session: ${currentOfficeSessionHours.toFixed(2)} hours.`
               : `Completed office time: ${totalOfficeHours.toFixed(2)} hours.`}
           >
             <div
               className="absolute inset-y-0 left-0 bg-emerald-500 rounded-l-full transition-[width] duration-700 ease-out"
-              style={{ width: `${completedBarWidth}%` }}
+              style={{ width: `${completedBarWidth}%`, backgroundImage: "repeating-linear-gradient(135deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 7px, transparent 7px, transparent 14px)" }}
             />
             {currentOfficeSessionHours > 0 && (
               <div
-                className="absolute inset-y-0 bg-blue-500 transition-[width] duration-1000 linear animate-pulse"
+                className="absolute inset-y-0 bg-pink-500 transition-[width] duration-1000 linear"
                 style={{
                   left: `${completedBarWidth}%`,
                   width: `${currentBarWidth}%`,
+                  backgroundImage: "repeating-linear-gradient(135deg, rgba(255,255,255,0.24) 0px, rgba(255,255,255,0.24) 7px, transparent 7px, transparent 14px)",
                 }}
               />
             )}
@@ -1203,7 +1287,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               </span>
               {currentOfficeSessionHours > 0 && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+                  <span className="w-2 h-2 rounded-full bg-pink-500" />
                   Current
                 </span>
               )}
