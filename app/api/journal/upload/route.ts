@@ -181,6 +181,13 @@ export async function POST(request: NextRequest) {
       throw dbErr
     }
   } catch (err) {
+    if (storageKey && userId) {
+      try {
+        await StorageService.deleteVaultFile(userId, storageKey)
+      } catch (cleanupErr) {
+        console.error('[JournalUpload] Failed to clean up an uncommitted encrypted file:', cleanupErr)
+      }
+    }
     console.error('[JournalUpload] Error uploading file:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
