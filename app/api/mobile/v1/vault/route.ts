@@ -19,7 +19,7 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url)
     const parentId = searchParams.get('parentId') || null
-    const query = (searchParams.get('q') || '').trim().slice(0, 120)
+    const query = (searchParams.get('q') || '').toLowerCase().replace(/[^\\w\\s]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 120)
     const requestedLimit = Number(searchParams.get('limit') || 50)
     const requestedOffset = Number(searchParams.get('offset') || 0)
     const limit = Number.isFinite(requestedLimit)
