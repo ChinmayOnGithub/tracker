@@ -89,13 +89,14 @@ export class StorageService implements IStorageService {
           logger.info('StorageService', `Persisted object to cloud: ${input.key}`)
           return
         }
-        logger.warn('StorageService', `Cloud storage put returned ${res.status} for ${input.key}`)
+        throw new Error(`Cloud storage put failed (${res.status}) for ${input.key}`)
       } catch (err) {
-        logger.warn('StorageService', `Cloud storage unreachable during put: ${input.key}`, { error: String(err) })
+        logger.error('StorageService', `Cloud storage put failed; refusing local fallback: ${input.key}`, { error: String(err) })
+        throw err instanceof Error ? err : new Error('Cloud storage put failed')
       }
     }
 
-    if (process.env.NODE_ENV === 'production' && !isProductionStorageConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
       throw new Error('Durable storage is required in production.')
     }
 
@@ -120,16 +121,18 @@ export class StorageService implements IStorageService {
             Authorization: `Bearer ${supabase.key}`
           }
         })
-        if (res.ok) {
-          const ab = await res.arrayBuffer()
-          return Buffer.from(ab)
+        if (!res.ok) {
+          throw new Error(`Cloud storage read failed (${res.status}) for ${key}`)
         }
+        const ab = await res.arrayBuffer()
+        return Buffer.from(ab)
       } catch (err) {
-        logger.warn('StorageService', `Cloud storage read failed for ${key}`, { error: String(err) })
+        logger.error('StorageService', `Cloud storage read failed; refusing local fallback: ${key}`, { error: String(err) })
+        throw err instanceof Error ? err : new Error('Cloud storage read failed')
       }
     }
 
-    if (process.env.NODE_ENV === 'production' && !isProductionStorageConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
       throw new Error('Durable storage is required in production.')
     }
 
@@ -147,15 +150,24 @@ export class StorageService implements IStorageService {
     if (supabase) {
       try {
         const deleteUrl = `${supabase.url}/storage/v1/object/${bucket}/${objectPath}`
-        await fetch(deleteUrl, {
+        const res = await fetch(deleteUrl, {
           method: 'DELETE',
           headers: {
             Authorization: `Bearer ${supabase.key}`
           }
         })
+        if (!res.ok) {
+          throw new Error(`Cloud storage delete failed (${res.status}) for ${key}`)
+        }
+        return
       } catch (err) {
-        logger.warn('StorageService', `Cloud storage delete failed for ${key}`, { error: String(err) })
+        logger.error('StorageService', `Cloud storage delete failed; refusing local fallback: ${key}`, { error: String(err) })
+        throw err instanceof Error ? err : new Error('Cloud storage delete failed')
       }
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Durable storage is required in production.')
     }
 
     const filePath = this.getLocalFilePath(key)
