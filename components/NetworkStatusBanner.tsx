@@ -1,9 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Wifi, WifiOff, RefreshCw } from 'lucide-react'
+import { Wifi, WifiOff, RefreshCw, LoaderCircle } from 'lucide-react'
 
-type ConnectionState = 'checking' | 'online' | 'offline' | 'restored'
+type ConnectionState = 'checking' | 'online' | 'offline' | 'reconnecting' | 'restored'
 
 const CHECK_INTERVAL_MS = 15_000
 const CHECK_TIMEOUT_MS = 5_000
@@ -12,12 +12,15 @@ const RESTORED_VISIBLE_MS = 2_500
 export function NetworkStatusBanner() {
   const [state, setState] = useState<ConnectionState>('checking')
   const stateRef = useRef<ConnectionState>('checking')
+  const wasOfflineRef = useRef(false)
   const requestRef = useRef<AbortController | null>(null)
   const restoredTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(false)
 
   const updateState = useCallback((next: ConnectionState) => {
     stateRef.current = next
+    if (next === 'offline') wasOfflineRef.current = true
+    if (next === 'online') wasOfflineRef.current = false
     if (next !== 'restored' && restoredTimerRef.current) {
       clearTimeout(restoredTimerRef.current)
       restoredTimerRef.current = null
@@ -26,10 +29,11 @@ export function NetworkStatusBanner() {
   }, [])
 
   const markOnline = useCallback(() => {
-    if (stateRef.current !== 'offline') {
+    if (!wasOfflineRef.current) {
       updateState('online')
       return
     }
+    wasOfflineRef.current = false
     updateState('restored')
     restoredTimerRef.current = setTimeout(() => updateState('online'), RESTORED_VISIBLE_MS)
   }, [updateState])
@@ -45,7 +49,7 @@ export function NetworkStatusBanner() {
       return
     }
 
-    if (stateRef.current === 'offline') updateState('checking')
+    if (stateRef.current === 'offline') updateState('reconnecting')
 
     const timeout = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
     try {
@@ -96,6 +100,7 @@ export function NetworkStatusBanner() {
 
   if (state === 'checking' || state === 'online') return null
   const restored = state === 'restored'
+  const reconnecting = state === 'reconnecting'
 
   return (
     <div
@@ -112,19 +117,21 @@ export function NetworkStatusBanner() {
         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
         style={{ background: restored ? 'rgb(34 197 94 / 12%)' : 'rgb(245 158 11 / 12%)' }}
       >
-        {restored ? <Wifi size={19} className="text-emerald-500" /> : <WifiOff size={19} className="text-amber-500" />}
+        {restored ? <Wifi size={19} className="text-emerald-500" /> : reconnecting ? <LoaderCircle size={19} className="animate-spin text-amber-500" /> : <WifiOff size={19} className="text-amber-500" />}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-bold">
-          {restored ? 'Connection restored' : 'Connection lost'}
+          {restored ? 'Connection restored' : reconnecting ? 'Reconnecting…' : 'Connection lost'}
         </span>
         <span className="block text-xs" style={{ color: 'var(--color-text-muted)' }}>
           {restored
             ? 'Tracker is connected again. Sync will resume.'
-            : "Tracker can't reach the server. Cached data is still available; changes may not sync yet."}
+            : reconnecting
+              ? 'Checking the connection to Tracker.'
+              : "Tracker can't reach the server. Cached data is still available; changes may not sync yet."}
         </span>
       </span>
-      {!restored && (
+      {!restored && !reconnecting && (
         <button
           type="button"
           onClick={() => void checkConnection()}
