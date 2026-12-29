@@ -476,9 +476,8 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
 
   const uploadImage = async (file: File) => {
     const targetDate = activeDate
-    // Client-side size validation (max 5MB per image)
     if (file.size > 5 * 1024 * 1024) {
-      alert('Image exceeds maximum recommended size (5MB). Please choose a smaller image.')
+      alert('Image exceeds the 5MB limit. Please choose a smaller image.')
       return
     }
 
@@ -492,36 +491,25 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({ initialEntries = [] 
         body: formData,
       })
 
-      if (response.ok) {
-        const data = await response.json()
-        if (data.url) {
-          setAttachedImages(prev => {
-            if (activeDateRef.current !== targetDate || prev.some(item => item.data === data.url)) return prev
-            const updated = [...prev, { name: file.name, data: data.url }]
-            void saveMetadata(targetDate, updated)
-            return updated
-          })
-          setContentStatus('saved')
-          return
-        }
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.url) {
+        throw new Error(data?.error || 'The image could not be saved to your file library.')
       }
-    } catch (err) {
-      console.warn('[JournalPanel] Server upload failed, falling back to local compression:', err)
-    }
 
-    // Fallback if offline
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string
       setAttachedImages(prev => {
-        if (activeDateRef.current !== targetDate || prev.some(item => item.data === base64)) return prev
-        const updated = [...prev, { name: file.name, data: base64 }]
+        if (activeDateRef.current !== targetDate || prev.some(item => item.data === data.url)) return prev
+        const updated = [...prev, { name: file.name, data: data.url }]
         void saveMetadata(targetDate, updated)
         return updated
       })
       setContentStatus('saved')
+    } catch (err) {
+      console.warn('[JournalPanel] Central image upload failed:', err)
+      setContentStatus('error')
+      alert(err instanceof Error
+        ? err.message
+        : 'Unable to upload this image. Check your connection and try again.')
     }
-    reader.readAsDataURL(file)
   }
 
   const deleteImageFromGallery = (src: string) => {

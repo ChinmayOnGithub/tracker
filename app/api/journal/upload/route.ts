@@ -4,6 +4,11 @@ import { AuthorizationService } from '@/lib/services/AuthorizationService'
 import { EntitlementService } from '@/lib/services/EntitlementService'
 import { StorageService } from '@/lib/services/StorageService'
 import { db } from '@/lib/db'
+import {
+  encryptTitle,
+  encryptMimeType,
+  encryptBuffer,
+} from '@/lib/vault-crypto'
 import { randomUUID } from 'crypto'
 import path from 'path'
 
@@ -13,7 +18,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/webp',
   'image/gif',
-  'image/svg+xml',
 ])
 
 function getExtension(mimeType: string, originalName: string): string {
@@ -22,7 +26,6 @@ function getExtension(mimeType: string, originalName: string): string {
     case 'image/png': return 'png'
     case 'image/webp': return 'webp'
     case 'image/gif': return 'gif'
-    case 'image/svg+xml': return 'svg'
     default: {
       const ext = path.extname(originalName).replace('.', '').toLowerCase()
       return ext || 'png'
@@ -30,14 +33,21 @@ function getExtension(mimeType: string, originalName: string): string {
   }
 }
 
+function normalizeSearchName(filename: string): string {
+  return filename.toLowerCase().replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 export async function POST(request: NextRequest) {
+  let storageKey: string | null = null
+  let userId: string | null = null
+
   try {
     const user = await SessionService.resolveAuthFromRequest(request)
     if (!user) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
     }
+    userId = user.id
 
-    // ─── Module Authorization & Pro Entitlement Check ──────────────────
     try {
       await AuthorizationService.assertUserModuleAccess(user, 'journal')
     } catch {
@@ -65,11 +75,14 @@ export async function POST(request: NextRequest) {
     }
 
     const formData = await request.formData()
-    const file = formData.get('file') as File | null
-    if (!file) {
+    const file = formData.get('file')
+    if (!(file instanceof File)) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 })
     }
 
+    if (file.size <= 0) {
+      return NextResponse.json({ error: 'File is empty' }, { status: 400 })
+    }
     if (file.size > MAX_JOURNAL_IMAGE_SIZE) {
       return NextResponse.json(
         { error: `File too large. Maximum size is ${MAX_JOURNAL_IMAGE_SIZE / (1024 * 1024)} MB` },
@@ -77,46 +90,114 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const mimeType = file.type || 'image/png'
+    const mimeType = file.type || 'application/octet-stream'
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       return NextResponse.json({ error: 'Unsupported file format' }, { status: 400 })
     }
 
-    const ext = getExtension(mimeType, file.name)
-    const fileId = `${randomUUID()}.${ext}`
-    const buffer = Buffer.from(await file.arrayBuffer())
+    const fileId = randomUUID()
+    storageKey = fileId
+    const extension = getExtension(mimeType, file.name)
+    const rawBuffer = Buffer.from(await file.arrayBuffer())
+    const { encryptedBuffer, iv, tag } = encryptBuffer(rawBuffer)
 
-    // ─── Persist to Durable Storage ───────────────────────────────────
-    await StorageService.saveJournalImage(user.id, fileId, buffer, mimeType)
+    await StorageService.saveVaultFile(user.id, storageKey, encryptedBuffer)
 
-    // ─── Create Database-backed Ownership Record with Compensating Cleanup (#152) ───
-    try {
-      await db.attachment.create({
-        data: {
-          userId: user.id,
-          fileName: file.name,
-          fileKey: fileId,
-          fileSize: file.size,
-          mimeType: mimeType,
+    const attachment = await db.$transaction(async (tx) => {
+        // Serialize creation of the shared smart-folder so concurrent uploads do not
+        // create duplicate folders for the same user.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('vault-upload:' || ${user.id}))`
+
+        const currentFileCount = await tx.secureDocument.count({
+          where: { userId: user.id, isFolder: false, deletedAt: null },
+        })
+        const capacity = await EntitlementService.checkVaultCapacity(user.id, currentFileCount)
+        if (!capacity.allowed) {
+          throw Object.assign(
+            new Error(`Vault storage limit reached (${capacity.maxFiles} files on Free plan).`),
+            { code: 'VAULT_LIMIT_EXCEEDED' },
+          )
         }
-      })
-    } catch (dbErr) {
-      try {
-        await StorageService.deleteJournalImage(user.id, fileId)
-      } catch (delErr) {
-        console.warn('[JournalUpload] Failed to clean up orphaned image after DB failure:', delErr)
-      }
-      throw dbErr
-    }
 
-    const url = `/api/journal/image/${fileId}`
+        let folder = await tx.secureDocument.findFirst({
+          where: {
+            userId: user.id,
+            isFolder: true,
+            parentId: null,
+            deletedAt: null,
+            searchName: 'journal attachments',
+          },
+          select: { id: true },
+        })
+
+        if (!folder) {
+          folder = await tx.secureDocument.create({
+            data: {
+              userId: user.id,
+              encryptedTitle: encryptTitle('Journal Attachments'),
+              searchName: 'journal attachments',
+              mimeGroup: 'folder',
+              isFolder: true,
+            },
+            select: { id: true },
+          })
+        }
+
+        const document = await tx.secureDocument.create({
+          data: {
+            userId: user.id,
+            encryptedTitle: encryptTitle(file.name),
+            searchName: normalizeSearchName(file.name),
+            encryptedType: encryptMimeType(mimeType),
+            mimeGroup: 'IMAGE',
+            extension,
+            storageKey,
+            storageProvider: 'storage_service',
+            iv,
+            tag,
+            fileSize: file.size,
+            isFolder: false,
+            parentId: folder.id,
+            metadata: { category: 'Journal Attachments', sourceModule: 'journal' },
+          },
+          select: { id: true },
+        })
+
+        return tx.attachment.create({
+          data: {
+            userId: user.id,
+            fileName: file.name,
+            fileKey: fileId,
+            fileSize: file.size,
+            mimeType,
+            documentId: document.id,
+          },
+        })
+    })
+
     return NextResponse.json({
       success: true,
-      url,
+      url: `/api/journal/image/${attachment.fileKey}`,
       name: file.name,
       size: file.size,
     })
   } catch (err) {
+    if (storageKey && userId) {
+      try {
+        await StorageService.deleteVaultFile(userId, storageKey)
+      } catch (cleanupErr) {
+        console.error('[JournalUpload] Failed to clean up an uncommitted encrypted file:', cleanupErr)
+      }
+    }
+    const errorCode = err && typeof err === 'object' && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : undefined
+    if (errorCode === 'VAULT_LIMIT_EXCEEDED') {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Vault storage limit reached', code: errorCode },
+        { status: 403 },
+      )
+    }
     console.error('[JournalUpload] Error uploading file:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

@@ -54,6 +54,7 @@ describe('Razorpay Billing System Hardening & Edge Cases (A-N)', () => {
     const origFindSub = db.subscription.findFirst
     const origFindCust = db.billingCustomer.findUnique
     const origUpsertSub = db.subscription.upsert
+    const origUpsertCustomer = db.billingCustomer.upsert
 
     try {
       (db.subscription as Record<string, unknown>).findFirst = async () => null
@@ -75,6 +76,7 @@ describe('Razorpay Billing System Hardening & Edge Cases (A-N)', () => {
       db.subscription.findFirst = origFindSub
       db.billingCustomer.findUnique = origFindCust
       db.subscription.upsert = origUpsertSub
+      db.billingCustomer.upsert = origUpsertCustomer
     }
   })
 
@@ -565,12 +567,20 @@ describe('Razorpay Billing System Hardening & Edge Cases (A-N)', () => {
         currency: 'INR',
         hasUsedIntroductoryOffer: false
       })
+      ;(db.billingCustomer as Record<string, unknown>).upsert = async () => ({
+        id: 'local_bc_n',
+        userId: testUserId,
+        provider: 'RAZORPAY',
+        providerCustomerId: 'cust_n',
+        currency: 'INR',
+        hasUsedIntroductoryOffer: false,
+      })
       ;(db.subscription as Record<string, unknown>).upsert = async () => {
         localSubscriptionCreated = true
         return { id: 'sub_n' }
       }
 
-      expect(
+      await expect(
         BillingService.startSubscription(testUserId, 'PRO_MONTHLY', { provider: failingProvider })
       ).rejects.toThrow('The ID provided is invalid or could not be found')
 

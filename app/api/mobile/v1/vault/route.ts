@@ -19,16 +19,41 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url)
     const parentId = searchParams.get('parentId') || null
+    const query = (searchParams.get('q') || '').toLowerCase().replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const requestedLimit = Number(searchParams.get('limit') || 50)
+    const requestedOffset = Number(searchParams.get('offset') || 0)
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(Math.max(Math.floor(requestedLimit), 1), 100)
+      : 50
+    const offset = Number.isFinite(requestedOffset)
+      ? Math.min(Math.max(Math.floor(requestedOffset), 0), 10000)
+      : 0
 
-    const documents = await db.secureDocument.findMany({
-      where: {
-        userId: user.id,
-        parentId: parentId,
-        deletedAt: null,
-      },
-      orderBy: [{ isFolder: 'desc' }, { updatedAt: 'desc' }],
-      take: 100,
-    })
+    if (parentId) {
+      const parent = await db.secureDocument.findFirst({
+        where: { id: parentId, userId: user.id, isFolder: true, deletedAt: null },
+        select: { id: true },
+      })
+      if (!parent) {
+        return apiError('NOT_FOUND', 'Folder not found or unauthorized', 404)
+      }
+    }
+
+    const where = {
+      userId: user.id,
+      parentId,
+      deletedAt: null,
+      ...(query ? { searchName: { contains: query.toLowerCase() } } : {}),
+    }
+    const [documents, total] = await db.$transaction([
+      db.secureDocument.findMany({
+        where,
+        orderBy: [{ isFolder: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }],
+        skip: offset,
+        take: limit,
+      }),
+      db.secureDocument.count({ where }),
+    ])
 
     const items = documents.map((doc) => {
       let name = doc.searchName || 'Unknown'
@@ -81,7 +106,7 @@ export async function GET(request: Request) {
       breadcrumbs.push(...trail)
     }
 
-    return apiSuccess({ items, breadcrumbs })
+    return apiSuccess({ items, breadcrumbs, pagination: { limit, offset, total, hasMore: offset + items.length < total } })
   } catch (error) {
     console.error('[MobileVaultGet] Internal error:', error)
     return apiError('INTERNAL_ERROR', 'Failed to retrieve vault items', 500)
