@@ -1212,8 +1212,6 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                                   </div>
                                 </div>
                               )}
-                            </div>
-                          )}
                   
                   </div>
                 </div>
