@@ -107,7 +107,18 @@ export async function POST(request: NextRequest) {
       const attachment = await db.$transaction(async (tx) => {
         // Serialize creation of the shared smart-folder so concurrent uploads do not
         // create duplicate folders for the same user.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('journal-attachments:' || ${user.id}))`
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('vault-upload:' || ${user.id}))`
+
+        const currentFileCount = await tx.secureDocument.count({
+          where: { userId: user.id, isFolder: false, deletedAt: null },
+        })
+        const capacity = await EntitlementService.checkVaultCapacity(user.id, currentFileCount)
+        if (!capacity.allowed) {
+          throw Object.assign(
+            new Error(`Vault storage limit reached (${capacity.maxFiles} files on Free plan).`),
+            { code: 'VAULT_LIMIT_EXCEEDED' },
+          )
+        }
 
         let folder = await tx.secureDocument.findFirst({
           where: {
@@ -171,14 +182,6 @@ export async function POST(request: NextRequest) {
         name: file.name,
         size: file.size,
       })
-    } catch (dbErr) {
-      try {
-        await StorageService.deleteVaultFile(user.id, storageKey)
-        storageKey = null
-      } catch (cleanupErr) {
-        console.error('[JournalUpload] Failed to clean up unreferenced encrypted file:', cleanupErr)
-      }
-      throw dbErr
     }
   } catch (err) {
     if (storageKey && userId) {
@@ -187,6 +190,15 @@ export async function POST(request: NextRequest) {
       } catch (cleanupErr) {
         console.error('[JournalUpload] Failed to clean up an uncommitted encrypted file:', cleanupErr)
       }
+    }
+    const errorCode = err && typeof err === 'object' && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : undefined
+    if (errorCode === 'VAULT_LIMIT_EXCEEDED') {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Vault storage limit reached', code: errorCode },
+        { status: 403 },
+      )
     }
     console.error('[JournalUpload] Error uploading file:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
