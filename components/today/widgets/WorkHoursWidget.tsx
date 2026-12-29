@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { Briefcase, Play, Square, Pencil, Pause, RotateCcw, SlidersHorizontal, ChevronDown } from 'lucide-react'
+import { Briefcase, Clock, Play, Square, Pencil, Pause, RotateCcw, SlidersHorizontal, ChevronDown } from 'lucide-react'
 import { Card, CardHeader, CardBody, Button, Input, ConfirmDialog } from '@/design-system'
 import { ActivityLog } from '@/types'
 import { createLocalDateTime } from '@/lib/dateUtils'
@@ -914,7 +914,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                   aria-pressed={formState.mode === 'time'}
                   className={`min-h-11 rounded-[var(--radius-md)] px-3 py-2 text-xs sm:text-sm font-bold transition-all duration-200 ${formState.mode === 'time' ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] border border-[var(--color-primary)]/50 shadow-sm' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]'}`}
                 >
-                  <span className="inline-flex items-center justify-center gap-2"><ClockIconFallback /> Live Timer</span>
+                  <span className="inline-flex items-center justify-center gap-2"><Clock className="w-4 h-4" /> Live Timer</span>
                 </button>
                 <button
                   type="button"
