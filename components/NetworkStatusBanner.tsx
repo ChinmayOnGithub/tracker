@@ -72,7 +72,10 @@ export function NetworkStatusBanner() {
 
   useEffect(() => {
     mountedRef.current = true
-    const onOffline = () => updateState('offline')
+    const onOffline = () => {
+      requestRef.current?.abort()
+      updateState('offline')
+    }
     const onOnline = () => void checkConnection()
     window.addEventListener('offline', onOffline)
     window.addEventListener('online', onOnline)
