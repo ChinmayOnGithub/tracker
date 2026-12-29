@@ -3,6 +3,7 @@
 import { ToastProvider } from '@/design-system/components/Toast'
 import { StoreProvider } from '@/lib/store/store'
 import { Toaster } from 'sonner'
+import { NetworkStatusBanner } from '@/components/NetworkStatusBanner'
 
 interface ClientProvidersProps {
   children: React.ReactNode
@@ -34,6 +35,7 @@ export default function ClientProviders({ children, userId }: ClientProvidersPro
   return (
     <StoreProvider key={storeKey} userId={userId}>
       <ToastProvider>
+        <NetworkStatusBanner />
         {children}
       </ToastProvider>
       {/* Sonner — Tracker notification abstraction (lib/notifications.ts) */}
