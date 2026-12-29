@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { SessionService } from '@/lib/services/SessionService'
 import { AuthorizationService } from '@/lib/services/AuthorizationService'
 import { StorageService } from '@/lib/services/StorageService'
+import { decryptBuffer } from '@/lib/vault-crypto'
 import { db } from '@/lib/db'
 import path from 'path'
 
@@ -50,14 +51,39 @@ export async function GET(
     }
 
     let fileBuffer: Buffer
-    try {
-      fileBuffer = await StorageService.readJournalImage(user.id, safeFilename)
-    } catch {
-      return NextResponse.json({ error: 'Image not found in storage' }, { status: 404 })
+    if (attachment.documentId) {
+      // New uploads use the same encrypted canonical file as the Vault. The
+      // legacy journal storage path below remains for previously uploaded images.
+      const document = await db.secureDocument.findFirst({
+        where: {
+          id: attachment.documentId,
+          userId: user.id,
+          isFolder: false,
+          deletedAt: null,
+        },
+        select: { storageKey: true, iv: true, tag: true },
+      })
+      if (!document?.storageKey || !document.iv || !document.tag) {
+        return NextResponse.json({ error: 'Image not found' }, { status: 404 })
+      }
+
+      try {
+        const encrypted = await StorageService.readVaultFile(user.id, document.storageKey)
+        fileBuffer = decryptBuffer(encrypted, document.iv, document.tag)
+      } catch (error) {
+        console.error('[JournalImage] Failed to read or decrypt central file:', error)
+        return NextResponse.json({ error: 'Image not found in storage' }, { status: 404 })
+      }
+    } else {
+      try {
+        fileBuffer = await StorageService.readJournalImage(user.id, safeFilename)
+      } catch {
+        return NextResponse.json({ error: 'Image not found in storage' }, { status: 404 })
+      }
     }
 
     const ext = path.extname(safeFilename).toLowerCase()
-    const contentType = attachment?.mimeType || MIME_MAP[ext] || 'application/octet-stream'
+    const contentType = attachment.mimeType || MIME_MAP[ext] || 'application/octet-stream'
 
     return new NextResponse(new Uint8Array(fileBuffer), {
       headers: {
