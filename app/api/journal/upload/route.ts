@@ -103,8 +103,7 @@ export async function POST(request: NextRequest) {
 
     await StorageService.saveVaultFile(user.id, storageKey, encryptedBuffer)
 
-    try {
-      const attachment = await db.$transaction(async (tx) => {
+    const attachment = await db.$transaction(async (tx) => {
         // Serialize creation of the shared smart-folder so concurrent uploads do not
         // create duplicate folders for the same user.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('vault-upload:' || ${user.id}))`
@@ -174,15 +173,14 @@ export async function POST(request: NextRequest) {
             documentId: document.id,
           },
         })
-      })
+    })
 
-      return NextResponse.json({
-        success: true,
-        url: `/api/journal/image/${attachment.fileKey}`,
-        name: file.name,
-        size: file.size,
-      })
-    }
+    return NextResponse.json({
+      success: true,
+      url: `/api/journal/image/${attachment.fileKey}`,
+      name: file.name,
+      size: file.size,
+    })
   } catch (err) {
     if (storageKey && userId) {
       try {
