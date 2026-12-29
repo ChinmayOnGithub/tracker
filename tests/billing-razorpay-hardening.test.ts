@@ -570,7 +570,7 @@ describe('Razorpay Billing System Hardening & Edge Cases (A-N)', () => {
         return { id: 'sub_n' }
       }
 
-      expect(
+      await expect(
         BillingService.startSubscription(testUserId, 'PRO_MONTHLY', { provider: failingProvider })
       ).rejects.toThrow('The ID provided is invalid or could not be found')
 
