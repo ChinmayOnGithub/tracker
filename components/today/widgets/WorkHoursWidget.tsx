@@ -158,6 +158,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   const [activeWorkSessionId, setActiveWorkSessionId] = useState<string | null>(null)
   const [activeWorkSessionVersion, setActiveWorkSessionVersion] = useState<number | null>(null)
   const startRequestIdRef = useRef<string | null>(null)
+  // Synchronous mutex: React state updates alone leave a gap for rapid clicks.
+  const actionInFlightRef = useRef(false)
   const manualRequestIdRef = useRef<string | null>(null)
   const [serverSnapshot, setServerSnapshot] = useState<{
     baseElapsedSeconds: number
@@ -370,7 +372,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
   }
 
   const handleSaveWorkPresence = useCallback(async (stateToSave: WorkFormState, action: 'start' | 'pause' | 'resume' | 'finish' | 'save' | 'clear' = 'save'): Promise<boolean> => {
-    if (!workTemplateId || isLoggingWork) return false
+    if (!workTemplateId || isLoggingWork || actionInFlightRef.current) return false
     setValidationError(null)
 
     if (stateToSave.status !== 'cleared') {
@@ -390,6 +392,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     const previousLastClearedState = lastClearedState
     const previousShowClearUndo = _showClearUndo
 
+    actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction(action)
     try {
@@ -441,6 +444,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       setValidationError(err instanceof Error ? err.message : 'Failed to save presence records.')
       return false
     } finally {
+      actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
@@ -448,8 +452,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
   // Explicit Start via canonical WorkSessionService
   const handleStartSession = async (chosenStatus: 'office' | 'wfh') => {
-    if (isLoggingWork || formState.sessionState === 'running') return
+    if (isLoggingWork || actionInFlightRef.current || formState.sessionState === 'running') return
     setValidationError(null)
+    actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction('start')
     try {
@@ -469,6 +474,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : 'Failed to start work session.')
     } finally {
+      actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
@@ -476,8 +482,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
   // Explicit Pause via canonical WorkSessionService (server computes segment duration)
   const handlePauseSession = async () => {
-    if (isLoggingWork || formState.sessionState !== 'running') return
+    if (isLoggingWork || actionInFlightRef.current || formState.sessionState !== 'running') return
     setValidationError(null)
+    actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction('pause')
     try {
@@ -498,6 +505,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to pause work session.')
     } finally {
+      actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
@@ -505,8 +513,9 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
   // Explicit Resume via canonical WorkSessionService
   const handleResumeSession = async () => {
-    if (isLoggingWork || formState.sessionState !== 'paused') return
+    if (isLoggingWork || actionInFlightRef.current || formState.sessionState !== 'paused') return
     setValidationError(null)
+    actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction('resume')
     try {
@@ -527,6 +536,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to resume work session.')
     } finally {
+      actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
@@ -534,7 +544,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
 
   // Capture the user's click time and stop the visible timer before any network request.
   const handleFinishSession = async () => {
-    if (isLoggingWork || formState.sessionState !== 'running' && formState.sessionState !== 'paused') return
+    if (isLoggingWork || actionInFlightRef.current || formState.sessionState !== 'running' && formState.sessionState !== 'paused') return
 
     const previousState = formState
     const finishedAtMs = Date.now()
@@ -555,6 +565,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     }
 
     setValidationError(null)
+    actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction('finish')
     setNowTimestamp(finishedAtMs)
@@ -592,19 +603,22 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       void refreshFromServer()
       setValidationError(err instanceof Error ? err.message : 'Failed to finish work session.')
     } finally {
+      actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
   }
 
   const handleClearPresence = () => {
-    if (formState.status === 'cleared' || isLoggingWork) return
+    if (formState.status === 'cleared' || isLoggingWork || actionInFlightRef.current) return
     setIsClearConfirmOpen(true)
   }
 
   const confirmClearPresence = async () => {
+    if (actionInFlightRef.current) return
     setIsClearConfirmOpen(false)
     setValidationError(null)
+    if (activeWorkSessionId) actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction('clear')
 
@@ -643,15 +657,17 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : 'Failed to clear work session.')
     } finally {
+      if (activeWorkSessionId) actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
   }
 
   const _handleUndoClear = async () => {
-    if (!clearedLogId || !lastClearedState || isLoggingWork) return
+    if (!clearedLogId || !lastClearedState || isLoggingWork || actionInFlightRef.current) return
 
     setValidationError(null)
+    actionInFlightRef.current = true
     setIsLoggingWork(true)
     setPendingAction('undo')
     try {
@@ -672,6 +688,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
       console.error('Failed to undo cleared work record:', err)
       setValidationError(err instanceof Error ? err.message : 'Failed to restore the cleared work record.')
     } finally {
+      actionInFlightRef.current = false
       setIsLoggingWork(false)
       setPendingAction(null)
     }
@@ -706,7 +723,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               type="button"
               onClick={() => void handleUndoClear()}
               isLoading={pendingAction === 'undo'}
-              disabled={isLoggingWork && pendingAction !== 'undo'}
+              disabled={isLoggingWork}
               variant="outline"
               size="sm"
               className="shrink-0 text-xs font-bold"
@@ -738,7 +755,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               <Button
                 onClick={handlePauseSession}
                 isLoading={pendingAction === 'pause'}
-                disabled={isLoggingWork && pendingAction !== 'pause'}
+                disabled={isLoggingWork}
                 variant="outline"
                 size="sm"
                 className="flex-1 font-bold text-xs"
@@ -749,7 +766,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               <Button
                 onClick={handleFinishSession}
                 isLoading={pendingAction === 'finish'}
-                disabled={isLoggingWork && pendingAction !== 'finish'}
+                disabled={isLoggingWork}
                 variant="primary"
                 size="sm"
                 className="flex-1 font-bold text-xs"
@@ -788,7 +805,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               <Button
                 onClick={handleResumeSession}
                 isLoading={pendingAction === 'resume'}
-                disabled={isLoggingWork && pendingAction !== 'resume'}
+                disabled={isLoggingWork}
                 variant="primary"
                 size="sm"
                 className="flex-1 font-bold text-xs"
@@ -799,7 +816,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               <Button
                 onClick={handleFinishSession}
                 isLoading={pendingAction === 'finish'}
-                disabled={isLoggingWork && pendingAction !== 'finish'}
+                disabled={isLoggingWork}
                 variant="outline"
                 size="sm"
                 className="flex-1 font-bold text-xs"
@@ -839,7 +856,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
               <Button
                 onClick={() => handleStartSession(formState.status === 'wfh' ? 'wfh' : 'office')}
                 isLoading={pendingAction === 'start'}
-                disabled={isLoggingWork && pendingAction !== 'start'}
+                disabled={isLoggingWork}
                 variant="outline"
                 size="sm"
                 className="flex-1 font-bold text-xs"
@@ -947,7 +964,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                         <Button
                           onClick={() => handleStartSession(formState.status === 'office' ? 'office' : 'wfh')}
                           isLoading={pendingAction === 'start'}
-                          disabled={isLoggingWork && pendingAction !== 'start'}
+                          disabled={isLoggingWork}
                           variant="primary"
                           size="sm"
                           className="w-full font-bold text-xs"
@@ -998,6 +1015,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                         const updatedSeconds = formState.mode === 'manual'
                           ? Math.round(formState.manualHours * 3600)
                           : computeDurationSeconds(formState.inTime, formState.outTime)
+                        if (actionInFlightRef.current) return
+                        actionInFlightRef.current = true
                         setIsLoggingWork(true)
                         setPendingAction('save')
                         void updateWorkSessionAction(
@@ -1039,6 +1058,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                             setValidationError(err instanceof Error ? err.message : 'Failed to update saved work hours.')
                           })
                           .finally(() => {
+                            actionInFlightRef.current = false
                             setIsLoggingWork(false)
                             setPendingAction(null)
                           })
@@ -1052,6 +1072,8 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                           return
                         }
                         setValidationError(null)
+                        if (actionInFlightRef.current) return
+                        actionInFlightRef.current = true
                         setIsLoggingWork(true)
                         setPendingAction('save')
                         const requestId = manualRequestIdRef.current ?? (manualRequestIdRef.current = crypto.randomUUID())
@@ -1072,6 +1094,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                             setValidationError(err instanceof Error ? err.message : 'Failed to log manual session.')
                           })
                           .finally(() => {
+                            actionInFlightRef.current = false
                             setIsLoggingWork(false)
                             setPendingAction(null)
                           })
@@ -1108,7 +1131,7 @@ export const WorkHoursWidget: React.FC<WorkHoursWidgetProps> = ({
                       }
                     }}
                     isLoading={pendingAction === 'save'}
-                    disabled={isLoggingWork && pendingAction !== 'save'}
+                    disabled={isLoggingWork}
                     variant="primary"
                     size="sm"
                     className="flex-1 font-bold text-xs"
