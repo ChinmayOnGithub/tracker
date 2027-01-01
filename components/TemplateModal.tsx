@@ -359,7 +359,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {STARTER_PRESETS.map(preset => {
-              const PresetIcon = ({water: Droplets, fuel: Fuel, jogging: Footprints, workout: Dumbbell, reading: BookOpen, sleep: Moon, meditation: Brain, study: BookOpen} as const)[preset.id]
+              const PresetIcon = ({water: Droplets, fuel: Fuel, jogging: Footprints, workout: Dumbbell, reading: BookOpen, sleep: Moon, meditation: Brain, study: BookOpen} as const)[preset.id] ?? BookOpen
               return (
                 <button key={preset.id} type="button" onClick={() => chooseStarter(preset)} className="flex items-start gap-3 rounded-xl border border-[var(--color-border)] p-3 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-primary)]/5 active:scale-[.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-bg-subtle)] text-[var(--color-primary)]"><PresetIcon size={18} /></span>
