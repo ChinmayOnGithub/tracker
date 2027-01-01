@@ -214,16 +214,40 @@ export async function DELETE(request: Request) {
 
     const now = new Date()
     await db.$transaction(async (tx) => {
-      await tx.secureDocument.update({
-        where: { id },
+      // Soft-delete the complete subtree, not only direct children. A folder
+      // may contain folders several levels deep, and leaving those records
+      // active would make them orphaned from normal Vault navigation.
+      const idsToDelete = new Set<string>([id])
+      let frontier = [id]
+
+      while (frontier.length > 0) {
+        const children = await tx.secureDocument.findMany({
+          where: {
+            userId: user.id,
+            parentId: { in: frontier },
+            deletedAt: null,
+          },
+          select: { id: true },
+        })
+
+        const nextFrontier = children
+          .map((child) => child.id)
+          .filter((childId) => !idsToDelete.has(childId))
+
+        if (nextFrontier.length === 0) break
+
+        for (const childId of nextFrontier) idsToDelete.add(childId)
+        frontier = nextFrontier
+      }
+
+      await tx.secureDocument.updateMany({
+        where: {
+          id: { in: Array.from(idsToDelete) },
+          userId: user.id,
+          deletedAt: null,
+        },
         data: { deletedAt: now },
       })
-      if (doc.isFolder) {
-        await tx.secureDocument.updateMany({
-          where: { parentId: id, userId: user.id, deletedAt: null },
-          data: { deletedAt: now },
-        })
-      }
     })
 
     return apiSuccess({ deleted: true, id })
